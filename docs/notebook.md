@@ -43,7 +43,7 @@ Each entry: what was done, settings used, result, problems and fixes, next step.
 - **Joints (all three):** Torque provided by input, motion automatically computed. Sensing on: position, velocity, actuator torque.
 - **Inputs for now:** zero torque, from a Constant 0 through a Simulink-PS Converter (N·m). The controllers replace these later.
 - **Outputs:** through PS-Simulink Converters (rad, rad/s, N·m) to scopes / To Workspace.
-- **Tip frame:** inside Link2_1_RIGID, a new Rigid Transform from the Solid's R frame, translation `[0 0 -250]` mm, no rotation, leading to a new connection port "Tip". This is the gripper point: the point we control and measure. Elbow axis to tip = 0.250 m.
+- **Tip frame:** inside Link2_1_RIGID, a new Rigid Transform from the Solid's R frame, translation `[0 0 -360]` mm, no rotation, leading to a new connection port "Tip". This is the gripper point: the point we control and measure. Elbow axis to tip = 0.360 m.
 - **Transform Sensor:** B on the World line, F on Tip; measures tip position (and orientation) in the world frame.
 - **Warning seen:** "Rigid Transform ... has an unconnected F port". Cause: the Tip port was not yet connected at the top level. Gone once Tip was connected to the Transform Sensor.
 
@@ -52,7 +52,7 @@ Each entry: what was done, settings used, result, problems and fixes, next step.
 ## 2026-12-15 – Benedict – Payload
 
 - **Block:** Brick Solid named "Payload", connected directly to Tip (rigidly attached for the whole cycle; no contact model).
-- **Settings:** inertia type Point Mass, mass `m_payload` kg; size `[50 50 50]` mm (looks only).
+- **Settings:** inertia type Point Mass, mass `m_payload` kg; size `[60 60 60]` mm (looks only).
 - **Use:** the test script sets `m_payload` (0, 0.5 or 1.0 kg) before each run. The computed-torque controller always assumes `m_payload_model = 0.5` kg.
 
 ---
@@ -64,7 +64,7 @@ Each entry: what was done, settings used, result, problems and fixes, next step.
   - waist joint frame 0.150 m above the floor
   - shoulder axis 0.32151 m above the floor, 0.01266 m off the waist axis
   - shoulder to elbow L1 = 0.31687 m
-  - elbow to tip L2 = 0.250 m
+  - elbow to tip L2 = 0.360 m
   - the tip and both link centres of mass lie in the vertical plane through the waist axis
 - **Moving-link masses (data file):** base_joint 1.638 kg, Link1 3.256 kg, Link2 2.275 kg.
 - **Differences from the source repository's README, for the report:**
