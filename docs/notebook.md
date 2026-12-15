@@ -1,7 +1,113 @@
-## 2026-12-15 – Benedict – Shared set-up
-Software: MATLAB R2024b; Simulink, Simscape, Simscape Multibody
-Did: Built a new Simscape model from robot_arm.xml with smimport
-Parameters: gravity [0 0 -9.81] m/s², payload 0.5 kg
-Result: Arm falls under gravity as expected
-Problems: (anything that broke and how it was fixed)
-Next: Fill in params.m
+# RE5121 Group B – Engineering notebook
+
+Dated entries, newest at the bottom. Add to the end; never rewrite old entries.
+Each entry: what was done, settings used, result, problems and fixes, next step.
+
+---
+
+## 2026-12-15 – Benedict – Software set-up
+
+- **MATLAB release:** R2024b
+- **Products used:** Simulink, Simscape, Simscape Multibody
+- **Also installed:** Peter Corke's Robotics Toolbox (for cross-checking our own code only)
+- **Full product list:** _paste the output of `ver` here_
+- **Repository:** _add the GitHub URL here_; folders model/, params/, kinematics/, dynamics/, control/, tests/, results/, docs/; one branch per member
+- **Path set-up:** `startup.m` at the top of the repo runs `addpath(genpath(pwd))`, so every member's MATLAB finds the model, STEP files and params.m
+
+---
+
+## 2026-12-15 – Benedict – Importing the arm
+
+- **Source:** abdelhalimbmd1-cpu/3dof-robot-arm-ctc (MIT licence). Only the plant files were taken: the four STEP files, `robot_arm.xml` and `robot_arm_DataFile.m`. None of the author's controllers or scripts are used.
+- **Did:** built a fresh model with `smimport('robot_arm.xml')` → `model/robot_arm.slx`. The author's own .slx files were saved in R2025a and cannot be opened in R2024b, so they were not used.
+- **Model structure:** World → Transform → base (fixed); waist joint (smimport name Revolute2) → base_joint; shoulder joint (Revolute1) → Link1; elbow joint (Revolute) → Link2.
+
+**Problem 1: the joints kept spinning.**
+- Cause A: the model already had a Mechanism Configuration block, named `MechanismConfiguration` and placed off-screen. Adding a second one gave the error "Mechanism Configuration ... conflicts with ...". Fixed by deleting the duplicate.
+- Cause B: the CAD treats Y as up, so gravity was not along the arm's vertical axis.
+- Fix: Transform block after World set to rotation +X 90°, translation `[0 0 0]`; gravity in Mechanism Configuration set to `[0 0 -9.80665]` m/s². The world origin is now on the floor directly below the waist axis, with z up.
+- What is left: with no friction and no torque, the shoulder and elbow swing like a double pendulum and never stop, and the waist is pushed by their reaction. This is correct physics for a frictionless arm. Check: with gravity `[0 0 0]` the arm stays still; with temporary joint damping of 0.05 N·m/(rad/s) it settles hanging down. Damping set back to 0 afterwards, so the friction block will be the only friction in the model.
+
+**Problem 2: "Geometry/File Name is a file that does not exist" for all four Solid blocks.**
+- Cause: the model stores only the STEP file names, and MATLAB could not see the folder they were in.
+- Fix: STEP files kept in model/, and the folder added to the path (see startup.m above).
+
+**Recommended clean-ups:**
+- _confirm: done / not done_ Joints renamed Waist, Shoulder, Elbow, to match q = [waist; shoulder; elbow].
+- _confirm: done / not done_ Waist joint lines swapped so B goes to the base and F to base_joint. Before the swap, the waist angle has the opposite sign.
+
+---
+
+## 2026-12-15 – Benedict – Joint actuation, sensing and gripper frame
+
+- **Joints (all three):** Torque provided by input, motion automatically computed. Sensing on: position, velocity, actuator torque.
+- **Inputs for now:** zero torque, from a Constant 0 through a Simulink-PS Converter (N·m). The controllers replace these later.
+- **Outputs:** through PS-Simulink Converters (rad, rad/s, N·m) to scopes / To Workspace.
+- **Tip frame:** inside Link2_1_RIGID, a new Rigid Transform from the Solid's R frame, translation `[0 0 -250]` mm, no rotation, leading to a new connection port "Tip". This is the gripper point: the point we control and measure. Elbow axis to tip = 0.250 m.
+- **Transform Sensor:** B on the World line, F on Tip; measures tip position (and orientation) in the world frame.
+- **Warning seen:** "Rigid Transform ... has an unconnected F port". Cause: the Tip port was not yet connected at the top level. Gone once Tip was connected to the Transform Sensor.
+
+---
+
+## 2026-12-15 – Benedict – Payload
+
+- **Block:** Brick Solid named "Payload", connected directly to Tip (rigidly attached for the whole cycle; no contact model).
+- **Settings:** inertia type Point Mass, mass `m_payload` kg; size `[50 50 50]` mm (looks only).
+- **Use:** the test script sets `m_payload` (0, 0.5 or 1.0 kg) before each run. The computed-torque controller always assumes `m_payload_model = 0.5` kg.
+
+---
+
+## 2026-12-15 – Benedict – params.m
+
+- **File:** params/params.m. Called by the model's InitFcn, so it runs every time the model starts. It loads `robot_arm_DataFile.m`, so masses and inertias always match the Simscape model.
+- **Geometry (from the CAD joint frames):**
+  - waist joint frame 0.150 m above the floor
+  - shoulder axis 0.32151 m above the floor, 0.01266 m off the waist axis
+  - shoulder to elbow L1 = 0.31687 m
+  - elbow to tip L2 = 0.250 m
+  - the tip and both link centres of mass lie in the vertical plane through the waist axis
+- **Moving-link masses (data file):** base_joint 1.638 kg, Link1 3.256 kg, Link2 2.275 kg.
+- **Differences from the source repository's README, for the report:**
+  - The README lists masses of 0.852, 0.231 and 0.187 kg. The data file the model uses gives the values above, about four times heavier. We use the data file.
+  - The README gives L1 ≈ 0.280 m; the CAD joint frames give 0.317 m. Arnold to confirm with the Transform Sensor.
+  - The README's joint ranges (waist ±180°, shoulder ±90°, elbow ±120°) use the README's own zero angles. Marked "to confirm" until Arnold fixes the DH convention.
+- **Still empty, for others to fill:** friction levels (Arnold), torque limits (Charifa), controller ωn (Benedict).
+
+---
+
+## 2026-12-15 – Team – Stations and timing agreed
+
+**Positions** (world frame, m):
+
+| Point | x | y | z |
+| --- | --- | --- | --- |
+| Home | 0.30 | 0 | 0.45 |
+| Station A | 0.28 | −0.28 | 0.10 |
+| Station B | 0.28 | 0.28 | 0.10 |
+| Approach points | above A and B | | + 0.10 |
+
+**Why:** every point is 0.15–0.48 m from the shoulder (reach is 0.07–0.57 m), at least 0.25 m from the waist axis, and above the floor. This keeps the arm away from singular poses.
+
+**Joint angles in Simscape's convention** (elbow-up, reaching towards the point; original waist wiring):
+
+| Point | Waist | Shoulder | Elbow |
+| --- | --- | --- | --- |
+| Home | 0° | −108.19° | 58.99° |
+| Above A | 45° | −60.16° | 34.28° |
+| Station A | 45° | −43.09° | 21.51° |
+| Above B | −45° | −60.16° | 34.28° |
+| Station B | −45° | −43.09° | 21.51° |
+
+If the waist joint lines were swapped, the waist angles change sign.
+
+**Cycle timing** (one quintic move per segment): home → above A 2.0 s, down 1.0 s, pause 0.5 s, up 1.0 s, above A → above B 2.0 s, down 1.0 s, pause 0.5 s, up 1.0 s, above B → home 2.0 s. **Total 11 s.** The final position error is measured at the end of each pause.
+
+**Visual check:** marker spheres (radius 15 mm) fixed to the world at each station. With the joints' position targets set to the angles above, Update Diagram (Ctrl+D) shows the tip inside each marker. _Note the Transform Sensor reading at A and B here._
+
+---
+
+## Next
+
+- Arnold: frames, FK and its check against the Transform Sensor (Day 1); IK and trajectory by midday Day 2.
+- Charifa: link data in DH frames; start Newton–Euler.
+- Benedict: control loop skeleton.
