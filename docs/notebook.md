@@ -111,3 +111,24 @@ If the waist joint lines were swapped, the waist angles change sign.
 - Arnold: frames, FK and its check against the Transform Sensor (Day 1); IK and trajectory by midday Day 2.
 - Charifa: link data in DH frames; start Newton–Euler.
 - Benedict: control loop skeleton.
+
+---
+
+## 2026-12-16 – Arnold – Frames and forward kinematics (Day 1)
+
+- **DH table** (classic DH, frame 0 = world, floor under the waist axis, z up, matching the team convention):
+
+  | i | a_i | alpha_i | d_i | theta_i |
+  | --- | --- | --- | --- | --- |
+  | 1 | geom.a1 | +90 deg | geom.d1 | q1 (waist) |
+  | 2 | geom.L1 | 0 | 0 | q2 (shoulder) |
+  | 3 | geom.L2 | 0 | 0 | q3 (elbow) |
+
+  theta = 0 on every joint means the arm is stretched out flat. Frame 1's z-axis is the shoulder axis, twisted 90 deg off the waist axis so joints 2 and 3 are horizontal and parallel, which matches how the arm actually moves (waist turns the whole arm, shoulder and elbow swing it up and down in that plane).
+- **Wrote:** `kinematics/fk.m`, takes q = [waist; shoulder; elbow] in radians, returns the tip position, rotation matrix, ZYX Euler angles and a quaternion. Reads link lengths from params.m so there is one source of truth for the geometry.
+- **Wrote:** `tests/test_fk.m` - compares fk(q) with the model's Transform Sensor at 100 random poses using `simscape.multibody.KinematicsSolver`, no need to run the dynamics for this, just the geometry.
+- **Problem: could not run the check.** This machine's MATLAB (R2024b) does not have Simscape Multibody - `ver` and `matlab.addons.installedAddons` don't list it, and the toolbox folder isn't even on disk. So `model/robot_arm.slx` cannot be opened here.
+- **What this means:** fk.m is a first pass. The sign of q(2) and q(3), and the shoulder/elbow zero angle, are my best guess at Simscape's convention, not yet checked against it. I ran fk.m by hand against the Home/A/B angles already in this notebook (all approximate, "looks right next to the marker sphere" values, not exact IK) and the errors were a few cm, which fits with those angles being rough rather than fk.m being wrong - but this is not a substitute for the real check.
+- **Next:** run tests/test_fk.m on a machine that has Simscape Multibody (lab PC, or install it here first) and fix any sign/offset it finds. Flag this as a known limitation if it is still open when the report is due.
+
+---
