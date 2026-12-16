@@ -132,3 +132,12 @@ If the waist joint lines were swapped, the waist angles change sign.
 - **Next:** run tests/test_fk.m on a machine that has Simscape Multibody (lab PC, or install it here first) and fix any sign/offset it finds. Flag this as a known limitation if it is still open when the report is due.
 
 ---
+
+## 2026-12-16 – Arnold – Inverse kinematics (Day 2 morning)
+
+- **Wrote:** `kinematics/ik.m`. Waist from atan2(y,x), with a second "reach over the top" solution at waist+pi; shoulder and elbow from the standard two-link planar solution (law of cosines on the reach and height measured from the shoulder axis). Returns every reachable, in-limits combination and picks the one closest to the given current pose.
+- **Check (task target: IK then FK agree to within 1e-6 m):** `tests/test_ik.m`, 200 random reachable poses, worst round-trip error 3.3e-16 m. PASS. This only checks ik.m against fk.m (both mine, same convention), not against Simscape - see the Day 1 entry above for that blocker.
+- **Found while checking against the agreed stations:** ran ik.m on station.A and station.B. Waist came out at -45 deg and +45 deg - the opposite sign of the 45 deg / -45 deg already written down for A and B earlier in this notebook. Same thing I flagged in fk.m: my q(1) and Simscape's q(1) are probably negatives of each other. Shoulder and elbow did not match the earlier numbers either (not just a sign flip), which fits with fk.m's shoulder/elbow zero angle being a guess. None of this changes ik.m or fk.m - it is more evidence for what the Simscape check will need to fix.
+- **Found while checking Home:** ik.m could not place the arm at the agreed Home point (0.30, 0, 0.45) within `q_limits_readme_deg`. The geometric solution is fine (two branches, elbow about 125 deg or shoulder about 93.6 deg), just outside the current +-120 deg / +-90 deg placeholders by a few degrees. Since those limits are already marked "TO CONFIRM" in params.m, I changed ik.m to fall back to the closest geometrically valid solution with a warning instead of a hard error, rather than silently failing on a point the team already agreed on. Real limits still need confirming - flagging for the team.
+
+---
