@@ -141,3 +141,15 @@ If the waist joint lines were swapped, the waist angles change sign.
 - **Found while checking Home:** ik.m could not place the arm at the agreed Home point (0.30, 0, 0.45) within `q_limits_readme_deg`. The geometric solution is fine (two branches, elbow about 125 deg or shoulder about 93.6 deg), just outside the current +-120 deg / +-90 deg placeholders by a few degrees. Since those limits are already marked "TO CONFIRM" in params.m, I changed ik.m to fall back to the closest geometrically valid solution with a warning instead of a hard error, rather than silently failing on a point the team already agreed on. Real limits still need confirming - flagging for the team.
 
 ---
+
+## 2026-12-16 – Arnold – Trajectory (Day 2, by midday)
+
+- **Waypoints:** home, above A, A, above A, above B, B, above B, home, as agreed. The two "pauses" (at A and at B) are just a move from a point to itself, same quintic formula, comes out as a flat hold - no special case needed.
+- **Wrote:** `kinematics/buildTrajectory.m` - runs ik.m at every waypoint (each one seeded from the last, so the arm keeps the same elbow-up/down branch all the way round) and fits one quintic per joint per move with `quinticCoeffs` (zero speed and acceleration at both ends, the standard closed-form coefficients). `kinematics/evalTrajectory.m` then gives the desired angle, speed and acceleration at any time t.
+- **First seed matters:** the very first ik.m call has no "current pose" to stay close to, so I seeded it with a simple "facing the first point, elbow bent up" guess in fk.m's own convention. Using the CAD pose (q_cad) as that seed does not work - q_cad is a Simscape-convention reading (see the Day 1 entry), and in fk.m's convention it is nowhere near Home, so ik.m picked a bizarre reach-over-the-top solution for the first waypoint only. Fixed by seeding with a guess in the right convention instead.
+- **Check:** `tests/test_trajectory.m` - every waypoint is hit exactly (largest error 6e-15 rad), speed and acceleration are zero at every waypoint, and there is no position jump across a segment boundary. Total cycle time comes out at 11 s, matching seg.T. PASS.
+- **Simulink block:** `kinematics/trajectory_block.slx` - inputs coeffs, tBounds, t; outputs q_des, qd_des, qdd_des. It is a thin wrapper around evalTrajectory.m (one function, called from both the plain script and the block, so there is only one place the maths can go wrong). `tests/traj_harness.slx` drives it with a Clock and two Constants over the full 11 s cycle and `tests/test_trajectory_block.m` checks every logged sample against evalTrajectory.m directly - 51 samples, exact match. PASS.
+- **For Benedict:** before simulating, set `trajCoeffs = traj.coeffs` and `trajTBounds = traj.tBounds` in the base workspace (`traj = buildTrajectory()`, run once), then wire a Clock into the block's `t` input. Still carries the same first-pass fk/ik convention noted above, not yet checked against Simscape.
+- **Still open:** the Home/AboveA pose needs the elbow placeholder limit confirmed (see the IK entry above) before this is final.
+
+---
