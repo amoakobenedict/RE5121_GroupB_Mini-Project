@@ -1,0 +1,13 @@
+%% model_settings.m  - run once after building the skeleton, then save the model
+mdl = 'robot_arm';
+load_system(mdl);
+set_param(mdl, 'SolverType', 'Variable-step', ...
+               'Solver',     'daessc', ...     % stiff solver for Simscape; 'ode23t' also works
+               'RelTol',     '1e-4', ...
+               'AbsTol',     '1e-5', ...
+               'MaxStep',    '1e-3', ...
+               'StopTime',   '11');            % one full cycle
+set_param(mdl, 'SignalLogging', 'on', 'ReturnWorkspaceOutputs', 'on');
+set_param(mdl, 'InitFcn', 'params');           % parameters load every run
+save_system(mdl);
+disp('Solver and logging set.');
