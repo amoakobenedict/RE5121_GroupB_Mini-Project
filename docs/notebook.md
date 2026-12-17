@@ -210,11 +210,6 @@ Trajectory → Controller → Saturation (torque limit) → Sum (+ friction) →
   - the block's filtering only makes sense with a fixed time step between calls, so `encoder_block.slx` (and its test harness) use a fixed-step 1 ms solver, matching the 1 kHz the task doc asks for.
 - **Check:** `tests/test_encoder_block.m` - with encoderOn=1, matches encoderStep.m exactly over a 3 s run; with encoderOn=0, output equals the true signal exactly. PASS both ways.
 
-## Next
-
-- Charifa: link data in DH frames; start Newton–Euler.
-- Benedict: tune the PID with integral action and anti-windup; plug Charifa's rne into ctc_torque.m when it arrives.
-
 ---
 
 ## 2026-12-17 – Benedict – Corrections to earlier entries
@@ -298,8 +293,97 @@ Reach from the shoulder is now 0.04–0.68 m; the farthest point (A or B) is 0.4
 
 ---
 
+## 2026-12-17 – Benedict – Independent-joint PID: design, tuning and checks
+
+**Effective inertia per joint.** Diagonal of the mass matrix M(q), worked out from the CAD mass data (the same joint frames that matched Simscape to 0.004 mm), L2 = 0.36 m:
+
+| Pose | Payload | Waist | Shoulder | Elbow |
+| --- | --- | --- | --- | --- |
+| Home (option B) | 0.5 kg | 0.144 | 0.371 | 0.126 |
+| Above A | 0.5 kg | **0.316** | **0.415** | **0.126** |
+| Station A | 0.5 kg | 0.374 | 0.459 | 0.126 |
+| Home (option B) | 0 kg | 0.083 | 0.297 | 0.061 |
+| Station A | 1.0 kg | 0.452 | 0.567 | 0.191 |
+
+Values in kg·m². Design value J = [0.32; 0.41; 0.13] (above A, 0.5 kg, the middle of the cycle). The waist inertia changes about 5× over the cycle and payloads, so one fixed set of PID gains cannot give the same response everywhere. Computed-torque control is meant to fix this (point for the report).
+
+Gravity torque to hold the arm (0.5 kg): shoulder about 5–12 N·m, elbow 1.5–4 N·m, waist 0.
+
+**Gain formulas** (Unit 5 method; each joint treated as J·q″ = τ):
+- Kp = J·ωn², Kd = 2ζωn·J with ζ = 1
+- Ki = J·ωn³/10. The stability limit is 2J·ωn³, so this is 20× below it, while still removing gravity sag in well under a second.
+- Clamping anti-windup: the integral stops while the torque is at its limit and the error pushes further into it.
+
+**Test scripts** (tests/): `step_test.m` (10° near-step on one joint, 0.1 s smooth move), `cycle_test.m` (full pick-and-place cycle, joint and tip errors), helpers `getSig.m` and `withSettle.m`.
+
+**Problems with the first test runs, and fixes**
+1. *The same "other joints moved" numbers (shoulder 1.57°, elbow 3.37°) in every step test, and a 28 mm maximum tip error in the cycle.* This was start-up sag: every run starts with the integral at zero, so gravity pulls the arm down until the integral catches up. Fix: both tests hold at home for 2 s first (`withSettle.m` adds a hold segment to the trajectory) and measure only after it.
+2. *The anti-windup test gave identical results with and without clamping; time at limit 0.* The script's `setup_sim` reset `tauMax.active`, so the tight limit never applied. Fix: a `tauLimitOverride` option inside step_test.m, applied after setup_sim.
+
+**Step tests** (ωn = 20 rad/s, normal limit 50 N·m, after the fixes; sag left before the step 0.02° / 0.08°):
+
+| Joint | Overshoot | Rise 10–90% | Settling (2%) | Final error | Largest pull on another joint |
+| --- | --- | --- | --- | --- | --- |
+| Waist | 12.6% | 0.042 s | 0.25 s | 0 | elbow 0.37° |
+| Shoulder | 18.0% | 0.047 s | 0.60 s | 0 | elbow 2.65° |
+| Elbow | 16.1% | 0.049 s | 0.71 s | 0 | shoulder 0.61° |
+
+- Overshoot despite ζ = 1 is expected: the damping term acts on the error, so it also reacts to the target moving, which adds a zero to the response (about 13–20% on a near-step). On the smooth trajectory this helps the PID keep up. Kept on purpose.
+- A fast shoulder move kicks the elbow by 2.6°: the joints are coupled and independent-joint PID ignores it.
+
+**Anti-windup check** (shoulder 10° step, tight limit [10; 15; 5] N·m):
+
+| Anti-windup | Overshoot | Settling | Time at limit (shoulder) |
+| --- | --- | --- | --- |
+| Clamping | 95.1% | 1.24 s | 0.25 s |
+| None | 97.7% | 1.61 s | 0.27 s |
+
+Clamping settles 23% faster. The very large overshoot is not windup: a 10° move in 0.1 s with 15 N·m, about 10 N·m of which holds gravity, leaves too little torque to brake. The torque was at its limit for only 0.25 s, so the integral wound up little. _Optional for the report: repeat with stepDeg = 30 for a clearer difference._
+
+**Choosing ωn: full cycle** (PID, perfect sensors, 0.5 kg, no friction, after the 2 s settle):
+
+| ωn (rad/s) | Tip RMS | Tip max | At A / B | Joint RMS (deg) | Peak torque |
+| --- | --- | --- | --- | --- | --- |
+| 20 | 2.34 mm | 4.79 mm | 0.65 / 0.56 mm | 0.10 / 0.39 / 0.36 | 12.8 N·m |
+| 25 | 1.31 mm | 2.59 mm | 0.30 / 0.28 mm | 0.06 / 0.21 / 0.19 | 12.8 N·m |
+| 30 | 0.81 mm | 1.56 mm | 0.15 / 0.15 mm | 0.04 / 0.13 / 0.11 | 12.8 N·m |
+
+- Error falls roughly with 1/ωn² (the PID's lag behind a moving target).
+- Peak torque does not change: on this smooth path the torque is almost all what the motion itself needs, so the torque limit does not restrict ωn; sensor noise does.
+
+**Checks at ωn = 30**
+
+| Case | Tip RMS | Tip max | At A / B | Peak torque | Time at limit |
+| --- | --- | --- | --- | --- | --- |
+| 1.0 kg, perfect sensors | 0.97 mm | 1.80 mm | 0.21 / 0.21 mm | [0.91 14.9 5.44] N·m | 0 |
+| 0.5 kg, encoder (Simulink PID block) | 0.83 mm | 1.60 mm | 0.49 / 0.49 mm | [3.25 16.2 5.06] N·m | 0 |
+
+- With the encoder on, the torque showed fast jagged chatter. Cause: the PID block works out speed by differencing the rounded angle; each count (0.088°) is a speed spike.
+
+**Change: our own PID function, `control/pid_ctrl.m`**, replacing the Simulink Discrete PID block:
+- τ = Kp·e + Ki·∫e dt + Kd·(dqd − dq_meas), limited to ±tauMax, with clamping anti-windup.
+- The damping uses the **measured speed** from the Sensors block (the encoder's filtered speed when it is on). This is the same way computed-torque control uses speed (its Kv·ė term), so both controllers use the sensors identically.
+- Block: MATLAB Function `PID` in the Controller subsystem; parameters `pidKp`, `pidKi`, `pidKd`, `Ts`; `tauMax` comes from a Constant `tauMax.active`, so test overrides reach it.
+- Checked in Octave on one joint with gravity: reaches the target exactly, and the integral ends up holding the gravity torque.
+
+**After the change** (ωn = 30, 1.0 kg):
+
+| Sensors | Tip RMS | Tip max | At A / B | Peak torque | Time at limit |
+| --- | --- | --- | --- | --- | --- |
+| Perfect | 0.97 mm | 1.80 mm | 0.21 / 0.21 mm | [0.91 14.9 5.44] N·m | 0 |
+| Encoder | 0.85 mm | 1.72 mm | 0.36 / 0.36 mm | [3.47 18.1 6.73] N·m | 0 |
+
+- Tracking is the same with the new function. The chatter (about ±3 N·m ripple) remains, and appears only **while a joint moves** (a still joint never crosses an encoder count). Arnold's 10 ms speed filter smooths exactly as much as the PID block's filter did (N = 100), so the switch did not reduce it.
+- The error at A and B with the encoder (0.36 mm, against 0.21 mm) is the encoder's resolution: one count is about 0.8 mm at the gripper, so no tuning can beat it.
+
+**Decisions**
+- **ωn = 30 rad/s** for both controllers (fairness rule). Gains: Kp = [288; 369; 117] N·m/rad, Kd = [19.2; 24.6; 7.8] N·m·s/rad, Ki = [864; 1107; 351] N·m/(rad·s).
+- **Encoder chatter accepted for now:** realistic for a 4096-count encoder, both controllers suffer it equally, and it does not harm accuracy. Revisit when Charifa's torque limits arrive: if the encoder case shows time at the limit, ask Arnold to raise `encoderTauFilt` to 0.02 s (and recheck one step test), or justify a finer encoder (e.g. 65536 counts, encoder on the motor side of the gearbox).
+
+**Files:** params.m section 8 (ωn, J, gains, `pidKp/Ki/Kd`), `control/pid_ctrl.m`, `tests/step_test.m`, `tests/cycle_test.m`, `tests/withSettle.m`, `tests/getSig.m`.
+
 ## Next
 
-- Benedict: run the full cycle with the trajectory in the loop (`setup_sim`, `ctrl.mode = 1`); then tune the PID (integral action, anti-windup, gains from real inertias); plug Charifa's rne into ctc_torque.m when it arrives.
+- Benedict: computed-torque control as soon as Charifa's `rne` arrives (one line in `ctc_torque.m`: `tau = rne(q, dq, v, m_payload_model)`), then the 18-run campaign.
 - Arnold: review and commit the corrected kinematics files; set the friction levels once Charifa's peak torques arrive.
-- Charifa: Newton–Euler in Simscape joint angles (or convert with sim2dh); payload now 0.36 m from the elbow; peak torques to Arnold, dynamics block to Benedict.
+- Charifa: link data in DH frames; Newton–Euler in Simscape joint angles (or convert with sim2dh); payload now 0.36 m from the elbow; peak torques to Arnold, dynamics block to Benedict.
