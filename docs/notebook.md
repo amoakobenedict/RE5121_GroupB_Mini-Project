@@ -149,9 +149,69 @@ Trajectory → Controller → Saturation (torque limit) → Sum (+ friction) →
 | Sensor switch | sensor.mode = 2 | Same reaction as mode 1 |
 | Logging | — | All six signals present are present |
 
+---
+
+## 2026-12-16 – Arnold – Frames and forward kinematics (Day 1)
+
+- **DH table** (classic DH, frame 0 = world, floor under the waist axis, z up, matching the team convention):
+
+  | i | a_i | alpha_i | d_i | theta_i |
+  | --- | --- | --- | --- | --- |
+  | 1 | geom.a1 | +90 deg | geom.d1 | q1 (waist) |
+  | 2 | geom.L1 | 0 | 0 | q2 (shoulder) |
+  | 3 | geom.L2 | 0 | 0 | q3 (elbow) |
+
+  theta = 0 on every joint means the arm is stretched out flat. Frame 1's z-axis is the shoulder axis, twisted 90 deg off the waist axis so joints 2 and 3 are horizontal and parallel, which matches how the arm actually moves (waist turns the whole arm, shoulder and elbow swing it up and down in that plane).
+- **Wrote:** `kinematics/fk.m`, takes q = [waist; shoulder; elbow] in radians, returns the tip position, rotation matrix, ZYX Euler angles and a quaternion. Reads link lengths from params.m so there is one source of truth for the geometry.
+- **Wrote:** `tests/test_fk.m` - compares fk(q) with the model's Transform Sensor at 100 random poses using `simscape.multibody.KinematicsSolver`, no need to run the dynamics for this, just the geometry.
+- **Not run yet:** tests/test_fk.m still needs to be run against the actual model before fk.m can be trusted.
+- **What this means:** fk.m is a first pass. The sign of q(2) and q(3), and the shoulder/elbow zero angle, are my best guess at Simscape's convention, not yet checked against it. I ran fk.m by hand against the Home/A/B angles already in this notebook (all approximate, "looks right next to the marker sphere" values, not exact IK) and the errors were a few cm, which fits with those angles being rough rather than fk.m being wrong - but this is not a substitute for the real check.
+- **Next:** run tests/test_fk.m and fix any sign/offset it finds. Flag this as a known limitation if it is still open when the report is due.
+
+---
+
+## 2026-12-16 – Arnold – Inverse kinematics (Day 2 morning)
+
+- **Wrote:** `kinematics/ik.m`. Waist from atan2(y,x), with a second "reach over the top" solution at waist+pi; shoulder and elbow from the standard two-link planar solution (law of cosines on the reach and height measured from the shoulder axis). Returns every reachable, in-limits combination and picks the one closest to the given current pose.
+- **Check (task target: IK then FK agree to within 1e-6 m):** `tests/test_ik.m`, 200 random reachable poses, worst round-trip error 3.3e-16 m. PASS. This only checks ik.m against fk.m (both mine, same convention), not against Simscape - see the Day 1 entry above for that blocker.
+- **Found while checking against the agreed stations:** ran ik.m on station.A and station.B. Waist came out at -45 deg and +45 deg - the opposite sign of the 45 deg / -45 deg already written down for A and B earlier in this notebook. Same thing I flagged in fk.m: my q(1) and Simscape's q(1) are probably negatives of each other. Shoulder and elbow did not match the earlier numbers either (not just a sign flip), which fits with fk.m's shoulder/elbow zero angle being a guess. None of this changes ik.m or fk.m - it is more evidence for what the Simscape check will need to fix.
+- **Found while checking Home:** ik.m could not place the arm at the agreed Home point (0.30, 0, 0.45) within `q_limits_readme_deg`. The geometric solution is fine (two branches, elbow about 125 deg or shoulder about 93.6 deg), just outside the current +-120 deg / +-90 deg placeholders by a few degrees. Since those limits are already marked "TO CONFIRM" in params.m, I changed ik.m to fall back to the closest geometrically valid solution with a warning instead of a hard error, rather than silently failing on a point the team already agreed on. Real limits still need confirming - flagging for the team.
+
+---
+
+## 2026-12-16 – Arnold – Trajectory (Day 2, by midday)
+
+- **Waypoints:** home, above A, A, above A, above B, B, above B, home, as agreed. The two "pauses" (at A and at B) are just a move from a point to itself, same quintic formula, comes out as a flat hold - no special case needed.
+- **Wrote:** `kinematics/buildTrajectory.m` - runs ik.m at every waypoint (each one seeded from the last, so the arm keeps the same elbow-up/down branch all the way round) and fits one quintic per joint per move with `quinticCoeffs` (zero speed and acceleration at both ends, the standard closed-form coefficients). `kinematics/evalTrajectory.m` then gives the desired angle, speed and acceleration at any time t.
+- **First seed matters:** the very first ik.m call has no "current pose" to stay close to, so I seeded it with a simple "facing the first point, elbow bent up" guess in fk.m's own convention. Using the CAD pose (q_cad) as that seed does not work - q_cad is a Simscape-convention reading (see the Day 1 entry), and in fk.m's convention it is nowhere near Home, so ik.m picked a bizarre reach-over-the-top solution for the first waypoint only. Fixed by seeding with a guess in the right convention instead.
+- **Check:** `tests/test_trajectory.m` - every waypoint is hit exactly (largest error 6e-15 rad), speed and acceleration are zero at every waypoint, and there is no position jump across a segment boundary. Total cycle time comes out at 11 s, matching seg.T. PASS.
+- **Simulink block:** `kinematics/trajectory_block.slx` - inputs coeffs, tBounds, t; outputs q_des, qd_des, qdd_des. It is a thin wrapper around evalTrajectory.m (one function, called from both the plain script and the block, so there is only one place the maths can go wrong). `tests/traj_harness.slx` drives it with a Clock and two Constants over the full 11 s cycle and `tests/test_trajectory_block.m` checks every logged sample against evalTrajectory.m directly - 51 samples, exact match. PASS.
+- **For Benedict:** before simulating, set `trajCoeffs = traj.coeffs` and `trajTBounds = traj.tBounds` in the base workspace (`traj = buildTrajectory()`, run once), then wire a Clock into the block's `t` input. Still carries the same first-pass fk/ik convention noted above, not yet checked against Simscape.
+- **Still open:** the Home/AboveA pose needs the elbow placeholder limit confirmed (see the IK entry above) before this is final.
+
+---
+
+## 2026-12-17 – Arnold – Friction model (Day 2 afternoon)
+
+- **Wrote:** `kinematics/frictionTorque.m` - `tauF = b.*qd + Fc.*tanh(qd/vs)`, exactly the formula in the task doc. Checked it is zero at zero speed, odd (same torque magnitude either direction), and settles to the Coulomb value once speed is well past `vs` (`tests/test_friction.m`, PASS).
+- **b and Fc are still placeholders.** params.m has them empty - those come from Charifa's peak torques, due Day 3 morning. Tested the formula itself with made-up numbers for now; the real friction levels (none/low/high) still need setting once the torques arrive.
+- **Simulink block:** `kinematics/friction_block.slx` - one input (qd_meas), one output (tau_friction); reads b, Fc, vs itself from the workspace (frictionB, frictionFc, frictionVs). Wraps frictionTorque.m, same reasoning as the trajectory block - one place for the maths. Checked against a made-up speed signal over 5 s in `tests/test_friction_block.m` - exact match, PASS.
+- **Where it goes in the loop:** after the motor torque limit, added to the joint - friction belongs to the arm, not something the motor saturation should hide.
+
+---
+
+## 2026-12-17 – Arnold – Encoder model (Day 2 afternoon)
+
+- **Wrote:** `kinematics/encoderStep.m` - rounds the angle to the nearest of 4096 counts per turn, then estimates speed with a backward difference through a first-order low-pass filter (a plain difference on its own would turn every +-half-count quantization step into a speed spike). Call `resetEncoder()` before a fresh run to clear its internal state (it remembers the last sample between calls, same as a real encoder reading would).
+- **Filter time constant:** picked 10 ms as a first value - fast enough to follow the test motion (0.3-0.7 Hz) but slow enough to smooth out the quantization noise. Not from the task doc, just a reasonable starting point; can be retuned once real joint speeds are known.
+- **Check:** `tests/test_encoder.m` - quantized angle never off by more than half a count, and the filtered speed stays within 5% RMS of the true speed once the filter has settled (first 0.2 s skipped). PASS.
+- **Simulink block:** `kinematics/encoder_block.slx` - inputs qTrue, qdTrue (the plant's own perfect sensors); outputs q_sensed, qd_sensed. `encoderOn` (workspace variable, 1 or 0) switches between the encoder model and a straight pass-through of the true signal, as asked for. Ran into two MATLAB-Function-block-specific issues getting this far:
+  - a persistent variable sized from `size(qEnc)` at runtime would not compile in the block - fixed by sizing it as a fixed 3x1 instead (three joints, known in advance), which is the same value anyway.
+  - the block's filtering only makes sense with a fixed time step between calls, so `encoder_block.slx` (and its test harness) use a fixed-step 1 ms solver, matching the 1 kHz the task doc asks for.
+- **Check:** `tests/test_encoder_block.m` - with encoderOn=1, matches encoderStep.m exactly over a 3 s run; with encoderOn=0, output equals the true signal exactly. PASS both ways.
 
 ## Next
 
-- Arnold: frames, FK and its check against the Transform Sensor (Day 1); IK and trajectory by midday Day 2.
 - Charifa: link data in DH frames; start Newton–Euler.
 - Benedict: tune the PID with integral action and anti-windup; plug Charifa's rne into ctc_torque.m when it arrives.
+---
