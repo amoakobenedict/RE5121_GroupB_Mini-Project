@@ -303,3 +303,104 @@ Reach from the shoulder is now 0.04–0.68 m; the farthest point (A or B) is 0.4
 - Benedict: run the full cycle with the trajectory in the loop (`setup_sim`, `ctrl.mode = 1`); then tune the PID (integral action, anti-windup, gains from real inertias); plug Charifa's rne into ctc_torque.m when it arrives.
 - Arnold: review and commit the corrected kinematics files; set the friction levels once Charifa's peak torques arrive.
 - Charifa: Newton–Euler in Simscape joint angles (or convert with sim2dh); payload now 0.36 m from the elbow; peak torques to Arnold, dynamics block to Benedict.
+
+- ---
+
+## 2026-12-16 – Charifa – Link data in DH frames (step 1)
+
+- **Wrote:** `dynamics/linkParamsDH.m`. It takes `link` from params.m (mass, centre of mass and inertia in each link's CAD frame) and returns them in DH frames, which is what Newton–Euler needs. The payload is added to link 3 as a point mass at the tip (frame 3 origin), using the parallel-axis theorem.
+- **How the DH frames sit in the CAD frames:** worked out from the joint frames in `robot_arm_DataFile.m`.
+  - Frame 1 (base_joint): origin on the shoulder axis; x1 = −x_cad, y1 = +y_cad (up), z1 = −z_cad.
+  - Frame 2 (Link1): origin on the elbow axis; z2 = +x_cad; x2 from the shoulder axis to the elbow axis.
+  - Frame 3 (Link2): origin at the tip; x3 = −z_cad, y3 = −y_cad, z3 = −x_cad.
+- **Geometry check:** the same joint frames give |a1| = 0.012663 m, d1 = 0.321512 m, L1 = 0.316870 m and L2 = 0.360000 m, the values in params.m. The waist and shoulder axes are at 90°, and the shoulder and elbow axes are parallel, as the DH table assumes.
+- **Results (no payload):**
+
+  | Link | Mass (kg) | CoM in its DH frame (m) |
+  | --- | --- | --- |
+  | 1 base_joint | 1.638 | [−0.0083, −0.0773, 0] |
+  | 2 Link1 | 3.256 | [−0.2214, −0.0152, 0] |
+  | 3 Link2 | 2.275 | [−0.2343, 0.0001, 0] |
+
+  So the upper-arm CoM is 0.095 m from the shoulder axis and the forearm CoM is 0.126 m from the elbow axis, both close to the link line.
+- **Test:** `tests/test_linkParamsDH.m` checks the values above, that every inertia is symmetric and positive definite, that mass and inertia trace do not change with the frame, and that the payload adds up correctly. **Result (lab PC, MATLAB R2023a, main branch): OVERALL PASS.**
+- **Angle convention:** my frames use a1 = +0.01266 m with θ1 = π − q1, θ2 = q2 − 138.890°, θ3 = q3 + 48.890° (q = Simscape joint angle). The team convention in params.m (a1 = −0.01266 m, `dhSign = [−1;−1;−1]`, `dhOffset = [0; −41.11; −48.89]°`, sim2dh.m) is an equivalent frame choice: both give the same tip position for every q (largest difference 4 µm over 1000 random poses). `robotModel.m` uses `abs(geom.a1)`, so the dynamics work with the team's params.m unchanged.
+
+---
+
+## 2026-12-16 – Charifa – Newton–Euler dynamics (step 2)
+
+- **Wrote:** `dynamics/rne.m`, `tau = rne(q, qd, qdd, m_payload)`, the recursive Newton–Euler method from the lectures (Unit 4), with classic DH frames:
+  - **Outward pass** (base → tip): angular velocity, angular acceleration and linear acceleration of each frame, then of each centre of mass. Gravity is included by giving the base an upward acceleration of g = 9.80665 m/s².
+  - **Inward pass** (tip → base): Newton (F = m·a) and Euler (N = I·ω̇ + ω × Iω) for each link, then the force and moment each link passes to the one below. The joint torque is the moment about the joint axis.
+- **Inputs and outputs use the Simscape convention** (q measured by the Simscape joints, torque sent to the Simscape joint inputs), so no sim2dh/dh2sim conversion is needed in the loop.
+- **Also wrote:** `dynamics/robotModel.m` (loads params.m once and keeps the DH table, angle mapping and link data in memory; after changing params.m run `clear robotModel`) and `dynamics/rneCore.m` (the calculation itself, safe for a MATLAB Function block).
+- **No friction in rne**, on purpose: the computed-torque controller must not know about it.
+- **How M, C and G come out of rne without being written down:**
+  - G(q) = rne(q, 0, 0)
+  - C(q, q̇)q̇ = rne(q, q̇, 0) − G(q)
+  - column k of M(q) = rne(q, 0, e_k) − G(q)
+- **Checks before MATLAB** (independent Python copy of the same method): against Lagrange at 20 random states with 0, 0.5 and 1.0 kg; arm stretched horizontally (shoulder 12.923 N·m, elbow 2.804 N·m, exactly weight × lever arm by hand); M(q) symmetric and positive definite.
+- **Test:** `tests/test_rne.m` repeats these checks in MATLAB (hand check, reference values, G against the slope of the potential energy, M symmetric and positive definite, time per call). **Result (lab PC, MATLAB R2023a): OVERALL PASS.**
+
+---
+
+## 2026-12-17 – Charifa – Lagrange check, dynamics block, Simscape check, peak torques and motor limits (steps 3 to 8)
+
+Run on the lab PC, MATLAB R2023a, `main` branch with Benedict's `model/robot_arm_23a.slx`.
+
+### Lagrange cross-check (step 4) and sanity checks (step 5)
+- **Wrote:** `tests/lagrangeCheck.m`. It builds M(q) from the kinetic energy (exact CoM and angular velocity Jacobians) and G(q) from the potential energy, using only the DH chain, and compares them with Newton–Euler. No Symbolic Math Toolbox needed.
+- **First run: check C failed** (largest difference 1.5e-3 N·m, threshold 1e-3). Cause: the test differentiated the Jacobian numerically inside the numerical derivative dM/dq, which amplified rounding error. **Fix:** exact geometric Jacobian Jv = s_k · z_{k-1} × (p_c − o_{k-1}). The difference then dropped to about 1e-9 N·m.
+- **Result (1.0 kg payload):**
+
+  | Check | Largest difference | Result |
+  | --- | --- | --- |
+  | A. M(q), 50 poses | 1.2e-08 kg·m² (largest entry 1.013) | PASS |
+  | B. G(q), 50 poses | 6.5e-09 N·m (largest entry 19.212) | PASS |
+  | C. Full torque, 20 random states | ~1e-9 N·m after the fix | PASS |
+  | D. M(q) symmetric, positive definite, 200 poses | asymmetry 6.0e-15, smallest eigenvalue 0.0188 kg·m² | PASS |
+
+  OVERALL: PASS.
+
+### Dynamics block for the controller (step 7)
+- **Wrote:** `dynamics/dynamicsTerms.m`: `[M, Cqd, G] = dynamicsTerms(q, qd, m_payload, rob)`, built from Newton–Euler, so it always agrees with rne.
+- **For Benedict:** in `control/ctc_torque.m` (MATLAB Function block) use `tau = rneCore(q, dq, v, m_model, rob)` with `rob` as a block parameter, and add `rob = robotModel();` to `setup_sim.m`. Plain `rne(q, dq, v, m_model)` works in scripts but not inside a block (it runs params.m).
+
+### Check against Simscape (step 6)
+- **Wrote:** `tests/simscapeDynamicsCheck.m`. It uses Benedict's closed-loop model **unchanged**: it switches on signal logging in memory for the torque going into the Arm block and the joint angles and speeds coming out, runs one 11 s cycle per payload (PID, no friction), then closes the model **without saving**.
+- Simscape does forward dynamics (torque in, motion out), so for a correct model the logged torque must equal `rne(q, dq, qdd)`. qdd is the derivative of the logged dq; both sides are averaged over a 4 ms window to remove numerical noise.
+- **Result:**
+
+  | Payload | RMS of (Simscape − rne), waist / shoulder / elbow | As % of peak | Result |
+  | --- | --- | --- | --- |
+  | 0 kg | 0.0001 / 0.0010 / 0.0006 N·m | 0.018 / 0.010 / 0.021 % | PASS |
+  | 0.5 kg | 0.0001 / 0.0009 / 0.0005 N·m | 0.019 / 0.007 / 0.011 % | PASS |
+  | 1.0 kg | 0.0002 / 0.0012 / 0.0007 N·m | 0.019 / 0.008 / 0.012 % | PASS |
+
+  Target was below 2 %: the Newton–Euler model matches Simscape about 100 times better than required. The curves overlap completely (`results/charifa_torque_comparison.png`).
+- For information, PID tracking with the placeholder gains (largest angle error, waist / shoulder / elbow): 0 kg 0.20 / 2.00 / 3.28°; 0.5 kg 0.26 / 2.38 / 5.19°; 1.0 kg 0.32 / 2.76 / 6.99°. The error grows with payload, which computed-torque control should improve.
+
+### Peak torques (step 3) and motor limits (step 8)
+- Computed with rne along the **planned** cycle (what the motors must deliver to follow it, independent of the PID tuning):
+
+  | Payload | Peak torque waist / shoulder / elbow (N·m) | RMS torque (N·m) |
+  | --- | --- | --- |
+  | 0 kg | 0.539 / 10.578 / 2.409 | 0.186 / 8.558 / 1.434 |
+  | 0.5 kg | 0.717 / 12.710 / 3.926 | 0.251 / 10.507 / 2.334 |
+  | 1.0 kg | 0.894 / 14.842 / 5.444 | 0.317 / 12.465 / 3.233 |
+
+  Top joint speeds: 1.473 / 0.675 / 0.285 rad/s. The shoulder carries most of the load (gravity on both links and the payload).
+- **Motor limits (1.0 kg):** normal = 120 % of peak, rounded up; tight = 80 % of peak, rounded down (the controllers will hit it, for the saturation test). **Now in params.m, section 7:**
+
+  | Joint | Peak (N·m) | Normal limit (N·m) | Tight limit (N·m) |
+  | --- | --- | --- | --- |
+  | Waist | 0.894 | 1.1 | 0.7 |
+  | Shoulder | 14.842 | 17.9 | 11.8 |
+  | Elbow | 5.444 | 6.6 | 4.3 |
+
+### Notes
+- Loading `robot_arm_23a.slx` on another PC prints a warning that the model workspace data source points to Benedict's own path for `robot_arm_DataFile.m`. Harmless (params.m loads the same data), but Benedict could clear that data source.
+
+**Next (Charifa):** help plug rneCore into the computed-torque block; report sections on dynamics and motor limits.
+
