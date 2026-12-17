@@ -108,6 +108,8 @@ seg.T = [2.0 1.0 0.5 1.0 2.0 1.0 0.5 1.0 2.0];   % s, in the order specified
 
 %% 8. Control-loop skeleton defaults  (paste at the END of params.m)
 % Placeholders that let the skeleton run today. Each owner overwrites theirs.
+% MATLAB Function blocks can only take plain numbers/arrays as parameters,
+% so the values the blocks use are plain variables, not structures.
 
 % Starting pose = home (Simscape joint angles, rad)
 q_home = deg2rad([0; -108.19; 58.99]);
@@ -118,19 +120,22 @@ sensor.mode = 1;               % 1 = perfect sensors, 2 = encoder model
 
 % Rough PD gains, only to test the wiring (Benedict tunes properly on Day 2)
 % Based on rough inertias of about 0.5, 0.75 and 0.1 kg*m^2 and wn of about 20 rad/s
-if ~isfield(ctrl, 'Kp'), ctrl.Kp = [150; 300; 40]; end   % N*m/rad
-if ~isfield(ctrl, 'Kd'), ctrl.Kd = [15;  30;  5];  end   % N*m*s/rad
-if ~isfield(ctrl, 'Ki'), ctrl.Ki = [0;   0;   0];  end   % added on Day 2
+ctrl.Kp = [150; 300; 40];      % N*m/rad
+ctrl.Kd = [15;  30;  5];       % N*m*s/rad
+ctrl.Ki = [0;   0;   0];       % added on Day 2
 
 % Computed-torque gains (same wn for all joints, critically damped)
 if isempty(ctrl.wn), ctrl.wn = 20; end                   % rad/s
-ctrl.KpCT = ctrl.wn^2      * ones(3,1);
-ctrl.KvCT = 2*ctrl.wn      * ones(3,1);
+KpCT = ctrl.wn^2 * ones(3,1);  % used by the CTC MATLAB Function block
+KvCT = 2*ctrl.wn * ones(3,1);
 
 % Torque limit placeholder until Charifa sets the real ones (Day 3)
 if isempty(tauMax.normal), tauMax.normal = [50; 50; 50]; end   % N*m
-tauMax.active = tauMax.normal;   % the limit the model uses this run
+tauMax.active = tauMax.normal; % the limit the model uses this run
 
 % Friction placeholder until Arnold sets the levels (Day 3): no friction
 if isempty(friction.Fc), friction.Fc = zeros(3,1); end
 if isempty(friction.b),  friction.b  = zeros(3,1); end
+fric_Fc = friction.Fc(:);      % used by the Friction MATLAB Function block
+fric_b  = friction.b(:);
+fric_vs = friction.vs;

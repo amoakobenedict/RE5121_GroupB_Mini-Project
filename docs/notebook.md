@@ -106,8 +106,52 @@ If the waist joint lines were swapped, the waist angles change sign.
 
 ---
 
+## 2026-12-16/17 – Benedict – Control loop skeleton
+
+**Loop layout** (top level of robot_arm.slx):
+
+Trajectory → Controller → Saturation (torque limit) → Sum (+ friction) → Arm → Sensors → back to Controller
+
+| Subsystem | What it does now | Who fills it in |
+| --- | --- | --- |
+| Trajectory | Outputs qd = q_home, dqd = 0, ddqd = 0 (hold home) | Arnold: quintic trajectory |
+| Controller | Runs every 1 ms (atomic subsystem, sample time Ts). Discrete PID block (vector gains) and computed-torque MATLAB Function block (calls ctc_torque.m). A Multiport Switch picks one with `ctrl.mode` (1 = PID, 2 = CTC) | Benedict: tuning; Charifa: rne for CTC |
+| Saturation | Limits torque to ±`tauMax.active` | Charifa: real limits |
+| Friction | MATLAB Function calling friction_torque.m: τf = −(b·dq + Fc·tanh(dq/vs)), using the arm's true speed | Arnold: friction levels |
+| Arm | Simscape arm. Input tau (3); outputs q, dq, tip | — |
+| Sensors | Two Multiport Switches pick perfect or encoder path with `sensor.mode`; encoder path is a pass-through for now | Arnold: encoder model |
+
+- Every run starts at home: each joint's State Targets → Position = q_home (rad, priority High).
+- Logged signals: qd, q, tau_cmd, tau_lim, tau_f, tip (all 3 channels each; tip = x, y, z).
+
+**Solver settings** (model_settings.m): variable-step **daessc**, RelTol 1e-4, AbsTol 1e-5, MaxStep 1e-3 s, stop time 11 s (one cycle), signal logging on. Controller fixed at 1 kHz (Ts = 1e-3 s).
+
+**Placeholder values** (params.m section 8, replaced later):
+- PD gains: Kp = [150; 300; 40] N·m/rad, Kd = [15; 30; 5] N·m·s/rad, Ki = 0. Rough guesses from estimated inertias of about 0.5, 0.75 and 0.1 kg·m² and ωn ≈ 20 rad/s; only for checking the wiring.
+- Computed-torque gains: ωn = 20 rad/s → KpCT = 400, KvCT = 40 (all joints).
+- Torque limit: 50 N·m per joint.
+- Friction: zero.
+
+**Problems and fixes**
+1. *"Unable to map parameter 'friction' in 'Friction' to a run-time parameter."* MATLAB Function blocks only accept plain numbers/arrays as parameters, not structures (and `friction` held a text field). Fix: params.m now creates plain variables (fric_b, fric_Fc, fric_vs, KpCT, KvCT), and the blocks use those. The same change was made to the computed-torque block.
+2. *Values changed for a test were silently reset.* The model's InitFcn ran params.m at the start of every simulation, overwriting anything set in the workspace (e.g. ctrl.mode = 2 went back to 1). Fix: InitFcn cleared. Routine now: run `params`, change the value under test, then simulate.
+3. *"Unable to convert signal 'Trajectory:1' to frames."* Wrong option chosen in the Data Inspector for a 3-value signal. Fix: choose "channels", not "frames"; also named the unnamed qd line.
+4. *Only tau_lim appeared in the Data Inspector.* The other lines were not marked for logging. Fix: Log Selected Signals on each and named them.
+
+**Tests**
+
+| Test | Setting | Result |
+| --- | --- | --- |
+| Hold home | ctrl.mode = 1 | Arm sags slightly, then holds steady just below home (expected: PD only, no integral) |
+| Elbow step | qd = q_home + [0; 0; 10°] | Arm moves from home slowly down to 10 degrees |
+| Torque limit | tauMax.active = [5;5;5] | Arms oscillates constantly between +- 5Nm |
+| Controller switch | ctrl.mode = 2 | Arm falls because CTC gives zero torque until rne exists |
+| Sensor switch | sensor.mode = 2 | Same reaction as mode 1 |
+| Logging | — | All six signals present are present |
+
+
 ## Next
 
 - Arnold: frames, FK and its check against the Transform Sensor (Day 1); IK and trajectory by midday Day 2.
 - Charifa: link data in DH frames; start Newton–Euler.
-- Benedict: control loop skeleton.
+- Benedict: tune the PID with integral action and anti-windup; plug Charifa's rne into ctc_torque.m when it arrives.
