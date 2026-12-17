@@ -33,8 +33,8 @@ Each entry: what was done, settings used, result, problems and fixes, next step.
 - Fix: STEP files kept in model/, and the folder added to the path (see startup.m above).
 
 **Recommended clean-ups:**
-- _confirm: done / not done_ Joints renamed Waist, Shoulder, Elbow, to match q = [waist; shoulder; elbow].
-- _confirm: done / not done_ Waist joint lines swapped so B goes to the base and F to base_joint. Before the swap, the waist angle has the opposite sign.
+- **Done:** joints renamed Waist, Shoulder, Elbow, to match q = [waist; shoulder; elbow] (confirmed in the KinematicsSolver joint table, 17 Dec).
+- **Not done, and not needed:** the waist joint keeps smimport's original wiring (B on base_joint, F on base). The angle conversion added on 17 Dec accounts for its sign; test_fk.m confirmed this wiring.
 
 ---
 
@@ -214,4 +214,92 @@ Trajectory → Controller → Saturation (torque limit) → Sum (+ friction) →
 
 - Charifa: link data in DH frames; start Newton–Euler.
 - Benedict: tune the PID with integral action and anti-windup; plug Charifa's rne into ctc_torque.m when it arrives.
+
 ---
+
+## 2026-12-17 – Benedict – Corrections to earlier entries
+
+These entries are left as written; the points below supersede them.
+
+- **World Transform offset** (Importing the arm, 15 Dec): the entry says the Transform after World was set to translation `[0 0 0]`. It was not: it still held smimport's offset `[251.53, −12.169, 316.86]` mm until 17 Dec, when test_fk.m found it (see below). Now set to `[0 0 0]`.
+- **params.m loading** (params.m entry, 15 Dec): the model's InitFcn no longer runs params.m (see Control loop skeleton). Run `setup_sim` before simulating.
+- **Link 2 length:** elbow axis to tip is **0.360 m** (tip frame `[0 0 -360]` mm in Link2's CAD frame); params.m: `geom.L2 = 0.36`, `geom.tipOffset = [0 0 -0.360]`. The station joint angles in the 15 Dec table were worked out for 0.250 m and are replaced by the table below.
+- **L1 confirmed:** test_fk.m passing confirms L1 = 0.31687 m from the CAD (the README's 0.280 m is wrong for this model).
+- **Friction in the loop** (Control loop skeleton): my `friction_torque.m` is deleted; the loop now uses Arnold's `frictionTorque.m` (see merge entry).
+
+---
+
+## 2026-12-17 – Benedict – Review and merge of Arnold's kinematics, trajectory, friction and encoder
+
+**Main finding: Arnold's DH angles are not Simscape's joint angles.** With the same angles, fk.m and the CAD put the tip up to 0.98 m apart. The link lengths were right; the joint zeros and directions differ.
+
+- **Conversion** (found by matching the DH chain to the CAD joint frames at 60 random poses; agreement 0.004 mm):
+
+  q_dh = dhSign .* q_sim + dhOffset,  q_sim = dhSign .* (q_dh − dhOffset)
+
+  `geom.dhSign = [-1; -1; -1]`, `geom.dhOffset = deg2rad([0; -41.1104; -48.8895])`. New files `kinematics/sim2dh.m` and `kinematics/dh2sim.m`. Speeds and accelerations convert with the sign only.
+- **`geom.a1` is negative** (`-0.01266` m): the shoulder axis sits 12.7 mm *behind* the waist axis, on the opposite side from where the arm reaches. With the positive value, IK placed the shoulder on the wrong side and chose odd poses.
+- **In this DH convention** a positive shoulder angle lifts the arm and elbow-up poses have a **negative** elbow angle.
+
+**Changes to Arnold's files** (he reviews and commits them as his own):
+- `fk.m`, `ik.m`: same maths; now take `geom` as an input instead of loading params.m on every call (faster in loops, and needed inside MATLAB Function blocks). `ik.m` takes the joint limits as an input too.
+- `buildTrajectory.m`: converts the waypoints to **Simscape angles** before fitting the quintics, so the trajectory block outputs angles the controllers use directly. First IK guess changed to elbow-up (`[atan2(y,x); pi/4; -pi/2]`). Warns if the first waypoint is not `q_home`. Also returns `traj.qWayDH`.
+- `test_ik.m`: also checks the stations against the agreed joint angles. `test_trajectory.m`: also checks the start equals `q_home` and the tip passes through A and B. Both pass in a check run in Octave with the CAD values. _Rerun in MATLAB: result_
+- `test_fk.m`: converts angles with sim2dh, finds the joints and the World/tip blocks by name (inside the Arm subsystem), handles the solver's deg units, tries the other waist sign, and calls `setup_sim`.
+- `frictionTorque.m`: unchanged maths; note added that it returns the **resisting** torque (positive with positive speed), so it is subtracted.
+
+**Merged into robot_arm.slx**
+- **Trajectory:** Arnold's TrajectoryGen block replaces the three Constants inside the Trajectory subsystem. Inputs: Clock → `t`, Constant `traj.coeffs` → `coeffs`, Constant `traj.tBounds` → `tBounds`. Outputs mapped by meaning: his `q` → `qd`, his `qd` → `dqd`, his `qdd` → `ddqd` (in his files `qd` means speed; in the loop it means desired angle). After 11 s it holds the last point (home).
+- **Friction:** the Friction block now calls `frictionTorque(dq(:), fric_b(:), fric_Fc(:), fric_vs)` on the **true** joint speed; the Sum before the Arm changed from `++` to `+-`. _Confirm Sum signs set to +-_
+- **Encoder:** Arnold's EncoderModel block (with Constants `encoderCounts`, `encoderTs`, `encoderTauFilt`) inside Sensors → Encoder; `q` → `qTrue`, `qEnc` → `q_enc`, `qdEnc` → `dq_enc`; the `dq` input ends in a Terminator. **Sample time set to `encoderTs`**, because the model is variable-step (his harness was fixed-step 1 ms). His `encoderOn` switches are not used; `sensor.mode` picks perfect vs encoder. _Confirm done_
+- **Arnold's standalone models** (`trajectory_block.slx`, `friction_block.slx`, `encoder_block.slx`) stay in kinematics/ for his own tests; the maths lives only in the .m files, which both his models and the loop call.
+
+**New and changed shared files**
+- `setup_sim.m` (repo root): runs `params` then `traj = buildTrajectory()`. Run it before any simulation and at the top of any script that clears the workspace and then uses the model. (buildTrajectory cannot be called from params.m, since it runs params itself.)
+- `.gitignore`: `slprj/`, `*.slxc`, `*.asv`.
+- params.m: `geom.a1 = -0.01266`; `geom.dhSign`, `geom.dhOffset`; encoder variables `encoderCounts = 4096`, `encoderTs = Ts`, `encoderTauFilt = 0.01`, `encoderOn = 1`.
+
+---
+
+## 2026-12-17 – Benedict – Station angles for the 0.36 m link
+
+With L2 = 0.36 m, the original home point needs the elbow at about −120.5° in DH angles, just past the ±120° placeholder limit, so ik.m warned on the first and last waypoint and the trajectory no longer started at the old `q_home`. Two options:
+- **A:** keep home `[0.30 0 0.45]`, widen the elbow placeholder limit to ±130°.
+- **B:** move home to `[0.35 0 0.45]` (elbow about −111° in DH angles).
+
+**Chosen:** _A or B_; `q_home` in params.m updated to match.
+
+**Joint angles, Simscape convention** (from ik.m + dh2sim; L2 = 0.36 m; original waist wiring):
+
+| Point | Waist | Shoulder | Elbow |
+| --- | --- | --- | --- |
+| Home, option A `[0.30 0 0.45]` | 0° | −130.05° | 71.60° |
+| Home, option B `[0.35 0 0.45]` | 0° | −121.45° | 62.17° |
+| Above A | 45° | −80.17° | 53.32° |
+| Station A | 45° | −63.28° | 44.62° |
+| Above B | −45° | −80.17° | 53.32° |
+| Station B | −45° | −63.28° | 44.62° |
+
+Reach from the shoulder is now 0.04–0.68 m; the farthest point (A or B) is 0.47 m away. The payload now sits 0.36 m from the elbow: Charifa to use this for torques and motor limits.
+
+---
+
+## 2026-12-17 – Benedict – test_fk.m against the real model
+
+**Result: PASS.** 100 random poses; largest tip error **0.0040 mm**, mean 0.0034 mm (the small residual comes from rounding the lengths in params.m). Solver joint table: Waist, Shoulder, Elbow, units deg. The waist wiring is the original import, so `geom.dhSign(1) = -1` stays.
+
+**Problems on the way, and fixes**
+1. *`Unrecognized field name "dhSign"`* when running setup_sim. params.m had not yet been given the new lines. Fix: added `geom.a1 = -0.01266`, `dhSign`, `dhOffset` and the encoder variables; checked only one params.m is on the path (`which params -all`).
+2. *ik.m "no solution fits the joint limits" (twice) and "first waypoint differs from q_home".* Cause: L2 is now 0.36 m (see above). Fix: station angles and `q_home` recomputed.
+3. *KinematicsSolver: "Unable to resolve the name 'traj.coeffs'".* test_fk.m cleared the workspace and only ran params, but the solver loads the whole model, Trajectory block included. Fix: test_fk.m calls `setup_sim`.
+4. *Friction block: "Output Port 1 of 'robot_arm/Friction/dq' has 3 elements ... does not accept the dimensions".* The block's `dq` input kept an old fixed size. Fix: `dq` and `tau_f` sizes set to −1 (inherited) and the code uses `dq(:)` etc.
+5. *addFrameVariables: "The base path must specify the full path to a frame port".* The Simscape blocks now live inside the Arm subsystem, so `robot_arm/World/W` no longer exists. Fix: test_fk.m finds the blocks by name: `robot_arm/Arm/World/W` and `robot_arm/Arm/Link2_1_RIGID/Rigid Transform/F`.
+6. *First real run: error 404.74 mm, the same at every pose.* A constant error means the whole arm is shifted, not wrong angles. It equalled the length of the smimport offset still in the World Transform, `[251.53, −12.169, 316.86]` mm. Fix: offset set to `[0 0 0]`. Without this, the gripper could never reach the station markers.
+
+---
+
+## Next
+
+- Benedict: run the full cycle with the trajectory in the loop (`setup_sim`, `ctrl.mode = 1`); then tune the PID (integral action, anti-windup, gains from real inertias); plug Charifa's rne into ctc_torque.m when it arrives.
+- Arnold: review and commit the corrected kinematics files; set the friction levels once Charifa's peak torques arrive.
+- Charifa: Newton–Euler in Simscape joint angles (or convert with sim2dh); payload now 0.36 m from the elbow; peak torques to Arnold, dynamics block to Benedict.
