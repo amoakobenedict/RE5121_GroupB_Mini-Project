@@ -153,3 +153,24 @@ If the waist joint lines were swapped, the waist angles change sign.
 - **Still open:** the Home/AboveA pose needs the elbow placeholder limit confirmed (see the IK entry above) before this is final.
 
 ---
+
+## 2026-12-17 – Arnold – Friction model (Day 2 afternoon)
+
+- **Wrote:** `kinematics/frictionTorque.m` - `tauF = b.*qd + Fc.*tanh(qd/vs)`, exactly the formula in the task doc. Checked it is zero at zero speed, odd (same torque magnitude either direction), and settles to the Coulomb value once speed is well past `vs` (`tests/test_friction.m`, PASS).
+- **b and Fc are still placeholders.** params.m has them empty - those come from Charifa's peak torques, due Day 3 morning. Tested the formula itself with made-up numbers for now; the real friction levels (none/low/high) still need setting once the torques arrive.
+- **Simulink block:** `kinematics/friction_block.slx` - one input (qd_meas), one output (tau_friction); reads b, Fc, vs itself from the workspace (frictionB, frictionFc, frictionVs). Wraps frictionTorque.m, same reasoning as the trajectory block - one place for the maths. Checked against a made-up speed signal over 5 s in `tests/test_friction_block.m` - exact match, PASS.
+- **Where it goes in the loop:** after the motor torque limit, added to the joint - friction belongs to the arm, not something the motor saturation should hide.
+
+---
+
+## 2026-12-17 – Arnold – Encoder model (Day 2 afternoon)
+
+- **Wrote:** `kinematics/encoderStep.m` - rounds the angle to the nearest of 4096 counts per turn, then estimates speed with a backward difference through a first-order low-pass filter (a plain difference on its own would turn every +-half-count quantization step into a speed spike). Call `resetEncoder()` before a fresh run to clear its internal state (it remembers the last sample between calls, same as a real encoder reading would).
+- **Filter time constant:** picked 10 ms as a first value - fast enough to follow the test motion (0.3-0.7 Hz) but slow enough to smooth out the quantization noise. Not from the task doc, just a reasonable starting point; can be retuned once real joint speeds are known.
+- **Check:** `tests/test_encoder.m` - quantized angle never off by more than half a count, and the filtered speed stays within 5% RMS of the true speed once the filter has settled (first 0.2 s skipped). PASS.
+- **Simulink block:** `kinematics/encoder_block.slx` - inputs qTrue, qdTrue (the plant's own perfect sensors); outputs q_sensed, qd_sensed. `encoderOn` (workspace variable, 1 or 0) switches between the encoder model and a straight pass-through of the true signal, as asked for. Ran into two MATLAB-Function-block-specific issues getting this far:
+  - a persistent variable sized from `size(qEnc)` at runtime would not compile in the block - fixed by sizing it as a fixed 3x1 instead (three joints, known in advance), which is the same value anyway.
+  - the block's filtering only makes sense with a fixed time step between calls, so `encoder_block.slx` (and its test harness) use a fixed-step 1 ms solver, matching the 1 kHz the task doc asks for.
+- **Check:** `tests/test_encoder_block.m` - with encoderOn=1, matches encoderStep.m exactly over a 3 s run; with encoderOn=0, output equals the true signal exactly. PASS both ways.
+
+---
