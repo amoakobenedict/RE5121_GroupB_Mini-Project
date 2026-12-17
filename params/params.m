@@ -27,12 +27,23 @@ Ts         = 1e-3;             % controller sample time, s (1 kHz)
 % Arnold: confirm these against the Transform Sensor before building the DH table.
 geom.h_waistJoint  = 0.15000;  % waist joint frame height above the floor
 geom.d1            = 0.32151;  % shoulder axis height above the floor
-geom.a1            = 0.01266;  % horizontal offset between waist axis and shoulder axis
+geom.a1 = -0.01266;   % m, SIGNED: the shoulder axis sits 12.7 mm BEHIND the
+                      % waist axis, on the opposite side from where the arm reaches
 geom.L1            = 0.31687;  % shoulder axis to elbow axis
 geom.L2            = 0.36000;  % elbow axis to tip frame (gripper point) 0.250 -> 0.360
 geom.tipOffset     = [0 0 -0.360];  % tip frame in Link2's own CAD frame (the Rigid Transform I added -0.250 -> -0.360)
 % The tip and both link centres of mass lie in the vertical plane through the
 % waist axis, so the arm has no sideways offset.
+
+% Conversion between Simscape joint angles (what the model and the controllers
+% use) and Arnold's DH angles (what fk.m / ik.m use):
+%     q_dh  = geom.dhSign .* q_sim + geom.dhOffset      (sim2dh.m)
+%     q_sim = geom.dhSign .* (q_dh - geom.dhOffset)     (dh2sim.m)
+% Found by matching the DH chain to the CAD joint frames: agrees to 0.004 mm.
+% If the waist joint's B/F lines were swapped in the model, set dhSign(1) = +1
+% (test_fk.m tells you which one is right).
+geom.dhSign   = [-1; -1; -1];
+geom.dhOffset = deg2rad([0; -41.1104; -48.8895]);
 
 %% 4. Mass properties of the moving links
 % Taken straight from smiData so they always match the Simscape model.
@@ -100,7 +111,7 @@ ctrl.wn   = [];                % natural frequency, rad/s (same for PID and comp
 ctrl.zeta = 1;                 % damping ratio
 
 % Stations (agreed on Day 1), positions in the world frame, m
-station.home = [0.30 0 0.45];
+station.home = [0.35 0 0.45];
 station.A    = [0.28 -0.28 0.10];
 station.B    = [0.28 0.28 0.10];
 station.lift = 0.10;   % approach height above A and B, m
@@ -112,7 +123,7 @@ seg.T = [2.0 1.0 0.5 1.0 2.0 1.0 0.5 1.0 2.0];   % s, in the order specified
 % so the values the blocks use are plain variables, not structures.
 
 % Starting pose = home (Simscape joint angles, rad)
-q_home = deg2rad([0; -108.19; 58.99]);
+q_home = deg2rad([0; -121.45; 62.17]);
 
 % Which controller and which sensors the loop uses
 ctrl.mode   = 1;               % 1 = PID, 2 = computed-torque
@@ -139,3 +150,9 @@ if isempty(friction.b),  friction.b  = zeros(3,1); end
 fric_Fc = friction.Fc(:);      % used by the Friction MATLAB Function block
 fric_b  = friction.b(:);
 fric_vs = friction.vs;
+
+%% 9. A new section for the encoder (used by Arnold's encoder block):
+encoderCounts  = 4096;    % counts per turn
+encoderTs      = Ts;      % s, encoder sample time = controller sample time (1 kHz)
+encoderTauFilt = 0.01;    % s, speed filter time constant
+encoderOn      = 1;       % keep at 1: the Sensors switch (sensor.mode) picks perfect vs encoder
