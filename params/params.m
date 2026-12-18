@@ -103,9 +103,8 @@ friction.b     = [];           % viscous coefficient per joint, N*m*s/rad
 friction.vs    = 0.01;         % smoothing speed for tanh, rad/s
 
 % Charifa - motor torque limits
-tauMax.normal = [];            % N*m per joint
-tauMax.tight  = [];            % N*m per joint
-
+tauMax.normal = [1.1; 17.9; 6.6];   % N*m, 120% of peak (1.0 kg payload, planned cycle)
+tauMax.tight  = [0.7; 11.8; 4.3];   % N*m, 80% of peak: for the saturation test
 % Benedict - controller tuning
 ctrl.wn   = [];                % natural frequency, rad/s (same for PID and computed-torque)
 ctrl.zeta = 1;                 % damping ratio
