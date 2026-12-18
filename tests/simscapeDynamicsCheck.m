@@ -6,7 +6,7 @@
 %   Step 8: motor torque limits: normal = 120% of peak, tight = 80% of peak
 %
 % HOW IT WORKS (no manual change to the model)
-%   Benedict's model robot_arm_23a.slx is a closed loop: trajectory -> PID ->
+%   The group's model (robot_arm.slx, or the R2023a copy robot_arm_23a.slx) is a closed loop: trajectory -> PID ->
 %   torque limit -> (minus friction) -> Arm. The Arm block is forward dynamics:
 %   Simscape receives a torque and works out how the arm moves.
 %   This script switches on signal logging (in memory only) for
@@ -22,8 +22,8 @@
 %   deliver to follow the cycle), so they do not depend on the PID tuning.
 %
 % BEFORE RUNNING
-%   Current folder = the repo's tests folder, main branch (robot_arm_23a.slx
-%   in model/, setup_sim.m at the top). Set useSimscape = false for rne only.
+%   Current folder = the repo's tests folder, main branch (model in model/,
+%   setup_sim.m at the top). Set mdl below. Set useSimscape = false for rne only.
 
 clear; clc;
 repo = fileparts(fileparts(mfilename('fullpath')));
@@ -35,7 +35,9 @@ end
 clear robotModel
 rob = robotModel();
 
-mdl         = 'robot_arm_23a';  % Benedict's R2023a model (model/ folder)
+% Which model file: Benedict (R2024b) uses 'robot_arm'; Charifa (R2023a) uses
+% the exported copy 'robot_arm_23a'. Change this one line on your machine.
+mdl         = 'robot_arm';
 useSimscape = true;             % false: rne only (no Simscape needed)
 payloads    = [0 0.5 1.0];      % kg
 dt          = 1e-3;             % s, comparison grid
@@ -57,6 +59,9 @@ for p = 1:numel(payloads)
     %% 1. Workspace for this payload (params.m + trajectory, Simscape angles)
     m_payload = payloads(p);
     setup_sim;                                  % params + traj = buildTrajectory()
+    % the comparison needs the plain arm: no friction, PID, perfect sensors
+    fric_Fc = zeros(3,1);  fric_b = zeros(3,1);
+    ctrl.mode = 1;  sensor.mode = 1;
     tEnd = traj.tBounds(end);
 
     % planned trajectory and rne along it (steps 3 and 8)

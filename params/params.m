@@ -102,12 +102,17 @@ friction.Fc    = [];           % Coulomb torque per joint, N*m (3x1 per level)
 friction.b     = [];           % viscous coefficient per joint, N*m*s/rad
 friction.vs    = 0.01;         % smoothing speed for tanh, rad/s
 
+% Friction levels for the test campaign (agreed 18 Dec 2026; Benedict, for Arnold).
+% Coulomb Fc = share x each joint's peak torque on the 1.0 kg cycle
+% (Charifa's results/charifa_dynamics_check.mat). Viscous b is set so that
+% b x top speed = Fc. frictionLevel.m reads these shares.
+friction.share.none = 0;       % no friction
+friction.share.low  = 0.05;    % 5% of peak: Fc = [0.045 0.74 0.27] N*m
+friction.share.high = 0.15;    % 15% of peak: Fc = [0.134 2.23 0.817] N*m
+
 % Charifa - motor torque limits
 tauMax.normal = [1.1; 17.9; 6.6];   % N*m, 120% of peak (1.0 kg payload, planned cycle)
 tauMax.tight  = [0.7; 11.8; 4.3];   % N*m, 80% of peak: for the saturation test
-% Benedict - controller tuning
-ctrl.wn   = [];                % natural frequency, rad/s (same for PID and computed-torque)
-ctrl.zeta = 1;                 % damping ratio
 
 % Stations (agreed on Day 1), positions in the world frame, m
 station.home = [0.35 0 0.45];
