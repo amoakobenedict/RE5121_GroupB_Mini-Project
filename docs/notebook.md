@@ -487,5 +487,161 @@ Run on the lab PC, MATLAB R2023a, `main` branch with Benedict's `model/robot_arm
 ### Notes
 - Loading `robot_arm_23a.slx` on another PC prints a warning that the model workspace data source points to Benedict's own path for `robot_arm_DataFile.m`. Harmless (params.m loads the same data), but Benedict could clear that data source.
 
-**Next (Charifa):** help plug rneCore into the computed-torque block; report sections on dynamics and motor limits.
+---
+
+## 2026-12-18 – Benedict – Review and integration of Charifa's dynamics
+
+**Files received from Charifa:** `rne.m`, `rneCore.m`, `robotModel.m`, `dynamicsTerms.m`, `linkParamsDH.m` (into dynamics/) and `test_linkParamsDH.m`, `test_rne.m`, `lagrangeCheck.m`, `simscapeDynamicsCheck.m` (into tests/).
+
+**Her tests** (run during review in MATLAB with the CAD values and L2 = 0.36 m;):
+
+| Test | What it checks | Result |
+| --- | --- | --- |
+| test_linkParamsDH | Link masses, centres of mass and inertias moved into DH frames | PASS |
+| test_rne | Stretched-arm torque against a hand calculation ([0, 12.92, 2.80] N·m); gravity against the slope of the potential energy (5e-9 N·m); M(q) symmetric and positive definite (smallest eigenvalue 0.018) | PASS |
+| lagrangeCheck | Newton–Euler against Lagrange: M within 6e-15, G within 7e-9, full torque within 8e-9 | PASS |
+
+**Independent check.** I compared her M(q) and G(q) with my own calculation built straight from the CAD joint frames (the chain that matched Simscape to 0.004 mm), at 16 poses (the stations plus random poses, 0.5 and 1.0 kg). Largest differences: M 1.1e-5 kg·m², G 5e-6 N·m. This rules out a frame mistake that her own tests could not catch, because those compare her code with itself.
+
+**Angle convention (for the report).** `robotModel.m` uses its own DH choice: a1 = +0.01266 m, qSign = [−1; 1; 1], qOffset = [π; −(π/2 + β); β] with β = 48.890°. Arnold's uses a1 = −0.01266 m with dhSign/dhOffset. The two are different but equivalent, and both match the CAD, so they were left as they are. Both take Simscape joint angles as input.
+
+**Changes made to connect it to the loop**
+- `control/ctc_torque.m`: the placeholder replaced with `tau = rne(q, dq, v, m_model)`, where v = ddqd + Kv·ė + Kp·e.
+- CTC MATLAB Function block: calls `ctc_torque` through `coder.extrinsic`. This avoids passing Charifa's `rob` structure into the block as a parameter (the same "unable to map parameter" problem as before).
+- `setup_sim.m`: now also runs `clear robotModel` and `rob = robotModel()`. robotModel keeps its data in memory, so without the clear it would keep stale values after a change to params.m.
+- `tests/simscapeDynamicsCheck.m`: model name is now a setting (`robot_arm` here, `robot_arm_23a` for Charifa, who uses R2023a); friction is forced to zero, and PID with perfect sensors is forced, so the comparison is clean. It saves `results/charifa_dynamics_check.mat` (peak torque, RMS torque, top speed, both limits).
+
+**simscapeDynamicsCheck result:** _OVERALL PASS / largest RMS difference (% of peak)_
+
+**Torque limits** (pasted into params.m section 7):
+
+| Limit | Waist | Shoulder | Elbow | Basis |
+| --- | --- | --- | --- | --- |
+| Normal | 1.1 | 17.9 | 6.6 | 120% of the 1.0 kg peak |
+| Tight | 0.7 | 11.8 | 4.3 | 80% of the 1.0 kg peak |
+
+Values in N·m. Peak torque on the 1.0 kg cycle, no friction: about [0.89 14.8 5.44] N·m.
+
+**Check before trusting it in Simulink.** A closed-loop simulation, with Charifa's dynamics as the arm and ctc_torque as the controller (home → above A in 1 s, ωn = 30): largest joint error 0.003° with the right payload; with the payload wrong by 0.5 kg either way, the arm settles about 0.26° off at the shoulder and 0.2° at the elbow. The offset comes from the missing integral term and is in the right direction in both cases.
+
+**For Charifa:** after any change to robot_arm.slx, re-export it for R2023a (Save As → Export model to previous version) as `robot_arm_23a.slx`.
+
+---
+
+## 2026-12-18 – Benedict – Friction levels agreed (for Arnold)
+
+Agreed on Arnold's behalf, using Charifa's peak torques. Recorded in params.m; `kinematics/frictionLevel.m` reads them.
+
+- **Rule:** Coulomb Fc = share × each joint's peak torque on the 1.0 kg cycle. Peak torque rather than holding torque, because the waist carries no gravity load. Viscous b is set so that b × top speed = Fc.
+- **params.m:** `friction.share.none = 0`, `friction.share.low = 0.05`, `friction.share.high = 0.15`.
+- **Use:** `[fric_Fc, fric_b] = frictionLevel('high');` after `setup_sim`. params.m itself keeps friction at zero, so every test turns it on deliberately.
+
+| Level | Fc (N·m) | b (N·m·s/rad) |
+| --- | --- | --- |
+| None | 0 | 0 |
+| Low (5%) | [0.045 0.742 0.272] | [0.030 1.099 0.956] |
+| High (15%) | [0.134 2.226 0.817] | [0.091 3.296 2.867] |
+
+Top joint speeds on the cycle: about 1.47, 0.68 and 0.28 rad/s.
+
+- **Note for the report:** at top speed the viscous and Coulomb parts add up, so "high" friction there is about 30% of peak torque (4.5 N·m at the shoulder), not 15%.
+- **Still open:** Arnold's "Check friction" task (spin one joint at constant speed in Simscape; the torque should be within 5% of the set value).
+
+---
+
+## 2026-12-18 – Benedict – Computed-torque control: first tests
+
+`cycle_test` with ctrl.mode = 2, ωn = 30 (KpCT = 900, KvCT = 60), perfect sensors; PID shown for comparison:
+
+| Controller | Payload | Friction | Tip RMS | Tip max | At A / B | Peak torque (N·m) | Time at limit (s) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| CTC | 0.5 kg | none | 0.02 mm | 0.03 mm | 0.00 / 0.00 mm | [0.72 12.7 3.93] | 0 |
+| CTC | 1.0 kg | none | 3.22 mm | 4.98 mm | 2.33 / 2.33 mm | [0.89 14.8 5.40] | 0 |
+| CTC | 0.5 kg | high | 4.57 mm | 7.23 mm | 2.72 / 2.72 mm | [0.92 16.1 4.67] | 0 |
+| CTC | 1.0 kg | high | 5.71 mm | 10.44 mm | 3.78 / 3.78 mm | [1.10 17.9 6.06] | [0.10 0.89 0] |
+| PID | 0.5 kg | high | 1.43 mm | 2.43 mm | 1.58 / 1.54 mm | [0.92 16.2 4.79] | 0 |
+| PID | 1.0 kg | high | 1.99 mm | 6.73 mm | 1.64 / 1.60 mm | [1.09 17.9 6.24] | [0.08 0.89 0] |
+
+- With the right model, CTC is about 40 times more accurate than PID (0.02 mm against 0.81 mm).
+- With 1.0 kg the arm sags 0.25° at the shoulder and 0.30° at the elbow (RMS): CTC supplies gravity torque for 0.5 kg and has no integral term to make up the rest. The Octave check predicted 0.26° at the shoulder, so the Simulink block behaves as the maths says.
+- Friction acts the same way: CTC's model has none, and the feedback only pushes in proportion to the error, so the joints stop short of the target.
+- At 1.0 kg with high friction both controllers reach the shoulder's normal limit (17.9 N·m) for about 0.9 s. The limit was sized without friction. It is the same for both controllers, so the comparison stays fair.
+- PID stops about 1.6 mm short at A and B under high friction. Its integral needs roughly half a second to build up the extra torque to overcome friction, and the pause at A and B is only 0.5 s. A longer pause would let it get closer.
+
+---
+
+## 2026-12-18 – Benedict – Test campaign
+
+**Scripts:** `runCampaign.m` (repo root) runs 2 controllers × 3 payloads (0, 0.5, 1.0 kg) × 3 friction levels (none, low, high) = 18 cycles. `tests/cycleMetrics.m` does the same calculations as cycle_test and returns them as a struct. Both controllers use the same trajectory, ωn = 30, torque limits and sensors; the gains stay frozen; the controller's model always assumes 0.5 kg and no friction. Each run starts with a 2 s hold at home, and errors are measured after it.
+
+**Settings at the top of runCampaign.m:** `sensor.mode` (1 perfect, 2 encoder) and `limitName` ('normal' or 'tight'). Each campaign saves under its own name in results/: `campaign_<sensors>_<limit>.mat` and `.csv`, plus `_tipRMS.png`, `_station.png` and `_time.png`.
+
+**Problem and fix:** the first version saved every campaign to the same `campaign.*` files, so the encoder campaign overwrote the perfect-sensor one. Fixed by adding the `<sensors>_<limit>` tag to every file name, and all three campaigns were rerun.
+
+### Campaign 1: perfect sensors, normal limit (main result; 4.1 min)
+
+Tip error in mm; B is within 0.04 mm of A in every run.
+
+| Friction | Payload | PID RMS | CTC RMS | PID at A | CTC at A |
+| --- | --- | --- | --- | --- | --- |
+| None | 0 kg | 0.71 | 3.27 | 0.08 | 2.37 |
+| None | 0.5 kg (model) | 0.81 | **0.02** | 0.15 | **0.00** |
+| None | 1.0 kg | 0.97 | 3.22 | 0.21 | 2.33 |
+| Low | 0 kg | 0.81 | 3.63 | 0.47 | 2.31 |
+| Low | 0.5 kg | 0.90 | 1.53 | 0.55 | 0.48 |
+| Low | 1.0 kg | 1.05 | 3.54 | 0.65 | 2.47 |
+| High | 0 kg | 1.40 | 5.64 | 1.53 | 3.36 |
+| High | 0.5 kg | 1.43 | 4.57 | 1.58 | 2.72 |
+| High | 1.0 kg | 1.99 | 5.71 | 1.64 | 3.78 |
+
+### Campaign 2: encoder, normal limit (4.8 min)
+
+| Friction | Payload | PID RMS | CTC RMS | PID at A | CTC at A |
+| --- | --- | --- | --- | --- | --- |
+| None | 0 kg | 0.64 | 3.29 | 0.41 | 2.60 |
+| None | 0.5 kg (model) | 0.74 | **0.36** | 0.41 | 0.40 |
+| None | 1.0 kg | 0.94 | 3.15 | 0.37 | 2.42 |
+| Low | 0 kg | 0.73 | 3.58 | 0.64 | 2.24 |
+| Low | 0.5 kg | 0.83 | 1.36 | 0.64 | 0.57 |
+| Low | 1.0 kg | 1.02 | 3.48 | 0.70 | 2.51 |
+| High | 0 kg | 1.34 | 5.66 | 1.70 | 3.22 |
+| High | 0.5 kg | 1.40 | 4.46 | 1.69 | 2.60 |
+| High | 1.0 kg | 2.37 | 5.78 | 1.71 | 3.72 |
+
+### Campaign 3: perfect sensors, tight limit (3.8 min)
+
+The 0 kg runs with no or low friction gave the same results as campaign 1. Every other run failed: tip RMS 100–350 mm, and up to 400 mm at the stations.
+
+**Cause:** the tight limit is below the torque needed just to hold the arm still. Holding torques from Charifa's model (N·m), against the tight limits of 11.8 (shoulder) and 4.3 (elbow):
+
+| Pose | 0 kg | 0.5 kg | 1.0 kg |
+| --- | --- | --- | --- |
+| Home, elbow | 2.4 | 3.9 | **5.4** |
+| Above A, shoulder | 8.8 | 10.8 | **12.8** |
+| A, shoulder | 10.1 | **12.1** | **14.1** |
+
+- With 1.0 kg the arm cannot be held even at home, so it sags before the cycle starts. With 0.5 kg the shoulder cannot hold it at A.
+- At 0.5 kg with low friction, PID ends only 2 mm off at A: the shoulder's 0.74 N·m of Coulomb friction covers the 0.3 N·m shortfall, like a brake.
+- With 0 kg and high friction, the arm falls behind during the moves (the motor also has to overcome friction) and catches up during the pauses (about 1.5 mm at A and B).
+- **Decision:** the tight limit is not used as a main figure. It is one point in the failure analysis: this cycle is slow, so the shoulder torque is almost all gravity (peak 14.8 N·m against 14.1 N·m to hold still at A). A motor sized below the holding torque fails whichever controller is used.
+
+### Findings
+
+1. **CTC wins only when its model is exactly right:** 0.02 mm against PID's 0.81 mm, about 50 times better. In the other 8 conditions PID is more accurate, usually by 2–4 times.
+2. **The direction of the payload error does not matter:** 0.5 kg too light or too heavy gives the same 3.2–3.3 mm for CTC.
+3. **PID barely notices the payload** (0.71 to 0.97 mm from 0 to 1.0 kg): its integral term takes up the change in weight. Friction affects PID more than payload does.
+4. **Friction hurts CTC more than PID** (0.02 → 4.57 mm against 0.81 → 1.43 mm at 0.5 kg), because friction is not in CTC's model and CTC has no integral term.
+5. **The encoder narrows the gap but does not change the ranking.** In the nominal case CTC drops from 0.02 to 0.36 mm against PID's 0.74 mm (2 times better instead of 50). Both stop near 0.4 mm at the stations, which is the encoder's resolution.
+6. **One exception:** at 0.5 kg with low friction, CTC is slightly better at the stations (0.48 against 0.55 mm) but worse over the cycle (1.53 against 0.90 mm).
+
+**Figures:** `results/campaign_perfect_normal_tipRMS.png` (main figure), `_station.png`, `_time.png`; the same for `encoder_normal`; `campaign_perfect_tight_time.png` for the failure analysis. These are bar charts (one panel per friction level) rather than the line chart in the plan; they show the same comparison.
+
+---
+
+## Next
+
+- Benedict: write the failure analysis (wrong payload in the model, friction stopping the joints short, torque limit below holding torque); assemble the report, slides and demo; runAll.m.
+- Arnold: "Check friction" test; Jacobian and statics (compare his holding torques with the table above).
+- Charifa: report sections on dynamics and torque limits; fill in the simscapeDynamicsCheck result above.
+- Everyone: fill in the remaining blanks in this notebook (home option A or B, MATLAB reruns, `ver` output, repository URL).
 
