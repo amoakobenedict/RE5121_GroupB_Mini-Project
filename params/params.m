@@ -102,13 +102,17 @@ friction.Fc    = [];           % Coulomb torque per joint, N*m (3x1 per level)
 friction.b     = [];           % viscous coefficient per joint, N*m*s/rad
 friction.vs    = 0.01;         % smoothing speed for tanh, rad/s
 
-% Charifa - motor torque limits
-tauMax.normal = [];            % N*m per joint
-tauMax.tight  = [];            % N*m per joint
+% Friction levels for the test campaign (agreed 18 Dec 2026; Benedict, for Arnold).
+% Coulomb Fc = share x each joint's peak torque on the 1.0 kg cycle
+% (Charifa's results/charifa_dynamics_check.mat). Viscous b is set so that
+% b x top speed = Fc. frictionLevel.m reads these shares.
+friction.share.none = 0;       % no friction
+friction.share.low  = 0.05;    % 5% of peak: Fc = [0.045 0.74 0.27] N*m
+friction.share.high = 0.15;    % 15% of peak: Fc = [0.134 2.23 0.817] N*m
 
-% Benedict - controller tuning
-ctrl.wn   = [];                % natural frequency, rad/s (same for PID and computed-torque)
-ctrl.zeta = 1;                 % damping ratio
+% Charifa - motor torque limits
+tauMax.normal = [1.1; 17.9; 6.6];   % N*m, 120% of peak (1.0 kg payload, planned cycle)
+tauMax.tight  = [0.7; 11.8; 4.3];   % N*m, 80% of peak: for the saturation test
 
 % Stations (agreed on Day 1), positions in the world frame, m
 station.home = [0.35 0 0.45];
@@ -117,37 +121,48 @@ station.B    = [0.28 0.28 0.10];
 station.lift = 0.10;   % approach height above A and B, m
 seg.T = [2.0 1.0 0.5 1.0 2.0 1.0 0.5 1.0 2.0];   % s, in the order specified
 
-%% 8. Control-loop skeleton defaults  (paste at the END of params.m)
-% Placeholders that let the skeleton run today. Each owner overwrites theirs.
+%% 8. Control loop settings  (REPLACES the whole of section 8 in params.m)
 % MATLAB Function blocks can only take plain numbers/arrays as parameters,
-% so the values the blocks use are plain variables, not structures.
+% so the values those blocks use are plain variables, not structures.
 
-% Starting pose = home (Simscape joint angles, rad)
-q_home = deg2rad([0; -121.45; 62.17]);
+% Starting pose = home (Simscape joint angles, rad). Must match the first
+% trajectory waypoint: use the value for the home option you chose.
+q_home = deg2rad([0; -121.45; 62.17]);     % option B, home [0.35 0 0.45]
+% q_home = deg2rad([0; -130.05; 71.60]);   % option A, home [0.30 0 0.45]
 
 % Which controller and which sensors the loop uses
 ctrl.mode   = 1;               % 1 = PID, 2 = computed-torque
 sensor.mode = 1;               % 1 = perfect sensors, 2 = encoder model
 
-% Rough PD gains, only to test the wiring (Benedict tunes properly on Day 2)
-% Based on rough inertias of about 0.5, 0.75 and 0.1 kg*m^2 and wn of about 20 rad/s
-ctrl.Kp = [150; 300; 40];      % N*m/rad
-ctrl.Kd = [15;  30;  5];       % N*m*s/rad
-ctrl.Ki = [0;   0;   0];       % added on Day 2
+% --- Independent-joint PID (Unit 5 method) ---
+% J = diagonal of the mass matrix M(q) at a middle pose ("above A",
+% payload 0.5 kg), worked out from the CAD mass data. Each joint is then
+% treated as J*q'' = torque and given the response of a 2nd-order system.
+ctrl.J    = [0.32; 0.41; 0.13];          % kg*m^2, effective inertia per joint
+ctrl.wn   = 30;                          % rad/s, natural frequency (same for computed-torque); tuned 17 Dec
+ctrl.zeta = 1;                           % damping ratio (critically damped: no overshoot)
+ctrl.Kp = ctrl.J * ctrl.wn^2;            % N*m/rad   -> [288; 369; 117]
+ctrl.Kd = 2*ctrl.zeta*ctrl.wn * ctrl.J;  % N*m*s/rad -> [19.2; 24.6; 7.8]
+ctrl.Ki = ctrl.J * ctrl.wn^3 / 10;       % N*m/(rad*s) -> [864; 1107; 351]
+% Ki: small enough to keep the loop stable (limit is 2*J*wn^3, 20x larger),
+% big enough to remove the gravity sag in well under a second.
+ctrl.N  = 100;                           % rad/s, derivative filter (only used by the Simulink PID block)
 
-% Computed-torque gains (same wn for all joints, critically damped)
-if isempty(ctrl.wn), ctrl.wn = 20; end                   % rad/s
-KpCT = ctrl.wn^2 * ones(3,1);  % used by the CTC MATLAB Function block
+% Plain copies for the pid_ctrl MATLAB Function block (blocks cannot take structures)
+pidKp = ctrl.Kp;  pidKi = ctrl.Ki;  pidKd = ctrl.Kd;
+
+% Computed-torque gains (same wn, critically damped)
+KpCT = ctrl.wn^2 * ones(3,1);            % used by the CTC MATLAB Function block
 KvCT = 2*ctrl.wn * ones(3,1);
 
-% Torque limit placeholder until Charifa sets the real ones (Day 3)
+% Torque limit placeholder until Charifa sets the real ones
 if isempty(tauMax.normal), tauMax.normal = [50; 50; 50]; end   % N*m
-tauMax.active = tauMax.normal; % the limit the model uses this run
+tauMax.active = tauMax.normal;           % the limit the model uses this run
 
-% Friction placeholder until Arnold sets the levels (Day 3): no friction
+% Friction placeholder until Arnold sets the levels: no friction
 if isempty(friction.Fc), friction.Fc = zeros(3,1); end
 if isempty(friction.b),  friction.b  = zeros(3,1); end
-fric_Fc = friction.Fc(:);      % used by the Friction MATLAB Function block
+fric_Fc = friction.Fc(:);                % used by the Friction MATLAB Function block
 fric_b  = friction.b(:);
 fric_vs = friction.vs;
 
