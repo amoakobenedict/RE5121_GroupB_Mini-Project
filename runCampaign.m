@@ -8,19 +8,27 @@
 %   - simscapeDynamicsCheck has been run (frictionLevel needs its results)
 %   - tauMax.normal is filled in params.m section 7
 %
-% Output (in results/):
-%   campaign.mat         table T + every run's time series (runs)
-%   campaign.csv         table T, for the report
-%   campaign_tipRMS.png  tip RMS error, PID vs CTC, per payload and friction
-%   campaign_station.png tip error at A/B at the end of the pauses
-%   campaign_time.png    tip error over the cycle, best and worst cases
+% Output (in results/), <tag> = sensors_limit, e.g. perfect_normal, encoder_tight:
+%   campaign_<tag>.mat          table T + every run's time series (runs)
+%   campaign_<tag>.csv          table T, for the report
+%   campaign_<tag>_tipRMS.png   tip RMS error, PID vs CTC, per payload and friction
+%   campaign_<tag>_station.png  tip error at A/B at the end of the pauses
+%   campaign_<tag>_time.png     tip error over the cycle, best and worst cases
 %
 % Takes a few minutes. Run setup_sim afterwards to get back to normal values.
 
 setup_sim
 sensor.mode = 1;          % 1 = perfect sensors (main campaign); 2 = repeat with the encoder
+limitName   = 'tight';   % 'normal' or 'tight' torque limit (tauMax in params.m section 7)
 tSettle     = 2.0;        % s, hold at home before the cycle
 traj        = withSettle(traj, tSettle);
+
+if ~isfield(tauMax, limitName) || isempty(tauMax.(limitName))
+    error('runCampaign:limit', 'tauMax.%s is not set in params.m section 7', limitName);
+end
+tauMax.active = tauMax.(limitName);
+sensorNames = {'perfect', 'encoder'};
+tag = [sensorNames{sensor.mode} '_' limitName];     % e.g. perfect_normal, goes in every file name
 
 ctrlModes = [1 2];        ctrlNames = {'PID', 'CTC'};
 payloads  = [0 0.5 1.0];
@@ -30,8 +38,8 @@ resDir = fullfile(fileparts(which('frictionLevel')), '..', 'results');
 if ~exist(resDir, 'dir'), mkdir(resDir); end
 
 nRun = numel(ctrlModes) * numel(payloads) * numel(fricNames);
-fprintf('\nCampaign: %d runs, sensor mode %d, torque limits %s N*m\n', ...
-        nRun, sensor.mode, mat2str(tauMax.active(:).', 3));
+fprintf('\nCampaign %s: %d runs, sensor mode %d, %s torque limits %s N*m\n', ...
+        tag, nRun, sensor.mode, limitName, mat2str(tauMax.active(:).', 3));
 if exist('m_payload_model', 'var')
     fprintf('Controller model payload: %.1f kg\n', m_payload_model);
 end
@@ -82,8 +90,8 @@ T = table(Controller, Payload_kg, Friction, TipRMS_mm, TipMax_mm, TipA_mm, TipB_
           JointRMS_deg, PeakTau_Nm, TimeAtLimit_s);
 disp(T(:, 1:7));
 
-save(fullfile(resDir, 'campaign.mat'), 'T', 'runs', 'sensor', 'tSettle');
-writetable(T, fullfile(resDir, 'campaign.csv'));
+save(fullfile(resDir, ['campaign_' tag '.mat']), 'T', 'runs', 'sensor', 'tSettle', 'limitName');
+writetable(T, fullfile(resDir, ['campaign_' tag '.csv']));
 
 % ---- figures ------------------------------------------------------------
 colPID = [0.12 0.47 0.71];   colCTC = [0.85 0.37 0.01];
@@ -93,8 +101,8 @@ payLabels = {'0 kg', '0.5 kg (model)', '1.0 kg'};
 getV = @(col, c, m, f) col(T.Controller == c & T.Payload_kg == m & T.Friction == f);
 
 % 1 and 2: bar charts, one panel per friction level
-barSpecs = {TipRMS_mm, 'Tip RMS error over the cycle (mm)', 'campaign_tipRMS.png'; ...
-            (TipA_mm + TipB_mm) / 2, 'Tip error at A/B, end of pause (mm)', 'campaign_station.png'};
+barSpecs = {TipRMS_mm, 'Tip RMS error over the cycle (mm)', 'tipRMS'; ...
+            (TipA_mm + TipB_mm) / 2, 'Tip error at A/B, end of pause (mm)', 'station'};
 for s = 1:size(barSpecs, 1)
     vals = barSpecs{s, 1};
     fig = figure('Name', barSpecs{s, 2}, 'Position', [100 100 1100 360]);
@@ -114,7 +122,8 @@ for s = 1:size(barSpecs, 1)
         if iFric == 1, ylabel(barSpecs{s, 2}); legend('PID', 'CTC', 'Location', 'northwest'); end
     end
     linkaxes(ax, 'y');
-    exportgraphics(fig, fullfile(resDir, barSpecs{s, 3}), 'Resolution', 200);
+    title(tl, strrep(tag, '_', ', '));
+    exportgraphics(fig, fullfile(resDir, ['campaign_' tag '_' barSpecs{s, 3} '.png']), 'Resolution', 200);
 end
 
 % 3: tip error over the cycle, best case (0.5 kg, no friction) vs worst (1.0 kg, high)
@@ -135,6 +144,7 @@ for s = 1:size(cases, 1)
     legend('PID', 'CTC', 'Location', 'northeast');
 end
 xlabel('time in cycle (s)');
-exportgraphics(fig, fullfile(resDir, 'campaign_time.png'), 'Resolution', 200);
+title(tl, strrep(tag, '_', ', '));
+exportgraphics(fig, fullfile(resDir, ['campaign_' tag '_time.png']), 'Resolution', 200);
 
 fprintf('Saved table and figures to %s\n', resDir);
