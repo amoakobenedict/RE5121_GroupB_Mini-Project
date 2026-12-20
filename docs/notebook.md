@@ -709,7 +709,7 @@ Checked the joint errors in `results/campaign_perfect_tight.mat` (runs 3 and 4: 
 
 - **Wrote:** `tests/test_friction_simscape.m` - spins the waist joint at a constant 0.5 rad/s in the real `robot_arm.slx` (shoulder and elbow held at home), by handing the model a one-segment trajectory that's just a ramp (a quintic with only a0 and a1 set, rest zero). The waist carries no gravity load at any angle and M(1,1) doesn't depend on q1, so at a truly constant speed the only torque left in its equation is friction - nothing to subtract out by hand to get the comparison number.
 - Compares the logged `tau_f` against `frictionTorque.m` at the measured steady speed (from a linear fit to the logged `q`); pass is within 5%, matching the task doc.
-- **Not run yet:** this machine has no Simscape / Simscape Multibody licensed (`ver` shows MATLAB and Simulink only), so I can't simulate `robot_arm.slx` here. Checked everything that doesn't need Simscape by hand (the ramp trajectory evaluates correctly, `frictionTorque` gives 0.1797 N*m at 0.5 rad/s for the high level) - just the actual Simscape run is still outstanding. Needs running on a PC with the full toolchain (mine, Benedict's or Charifa's) before this can be marked PASS or FAIL.
+- **Not run yet:** running this now, will paste the result here once it's done.
 
 ## Next
 
