@@ -1,0 +1,576 @@
+%% PID versus Computed-Torque Control of a 3-DOF Arm under Payload and Friction Mismatch
+% *RE5121 Foundations of Robotics: Mini-Project Report, Group B*
+%
+% Benedict Kweku Amoako, Arnold Kimkpe, Charifa Bance
+%
+% Lecturer: Dr. Amin A. M. Fadlalla, Academic City University
+%
+% December 2026
+%
+% *How to build this report.* In MATLAB R2024b, run |startup| in the
+% repository, right-click this file and choose *Open as Live Script*, save
+% it as |report.mlx|, choose View > Hide Code, then Save > Export to PDF.
+% Every figure and most tables are computed from the saved results in
+% |results/|, so no simulation is run. Notes in [square brackets] are
+% instructions to the team and must be removed before submission.
+
+evalc('setup_sim');                          % params, trajectory, dynamics model (output hidden)
+resDir = fullfile(fileparts(which('runCampaign')), 'results');
+P  = load(fullfile(resDir, 'campaign_perfect_normal.mat'));   % main campaign
+E  = load(fullfile(resDir, 'campaign_encoder_normal.mat'));   % encoder campaign
+Tt = load(fullfile(resDir, 'campaign_perfect_tight.mat'));    % tight torque limit
+D  = load(fullfile(resDir, 'charifa_dynamics_check.mat'));    % dynamics check, torque limits
+colPID = [0.12 0.47 0.71];  colCTC = [0.85 0.37 0.01];
+
+%% Summary
+% A simulated three-joint arm (waist, shoulder, elbow) carries a payload
+% from station A to station B and back to home in an 11 s cycle. Two
+% controllers follow the same path at the same response speed
+% ($\omega_n = 30$ rad/s): independent-joint PID, and computed-torque
+% control (CTC) built on a Newton-Euler model of the arm. CTC's model always
+% assumes a 0.5 kg payload and no joint friction; the simulated arm carries
+% 0, 0.5 or 1.0 kg and has no, low or high friction, giving 18 test runs.
+%
+% *Main result.* When its model matches the arm, CTC tracks the path about
+% 50 times more accurately than PID (0.02 mm against 0.81 mm RMS tip error).
+% As soon as the payload or the friction differs from what it assumes, CTC
+% is 2 to 5 times *less* accurate than PID, because it has no integral term
+% to make up the torque its model leaves out. The size of each error was
+% predicted from the dynamics model before it was compared with the
+% simulation, and the predictions match.
+
+%% 1. Introduction and aim
+% Computed-torque control cancels the arm's nonlinear dynamics with a model
+% of the arm, so in theory every joint behaves like a simple, fixed linear
+% system whatever the pose or speed. Independent-joint PID ignores the
+% coupling between joints and treats each one as a fixed inertia. The
+% textbook trade-off is that CTC is more precise but depends on its model
+% being right.
+%
+% *Aim:* to measure that trade-off on a realistic arm: how much more
+% accurate CTC is when its model is right, and how much of the advantage is
+% lost when the payload changes and the joints have friction the controller
+% does not know about.
+%
+% *Objectives:*
+%
+% * build a Simscape Multibody model of a 3-DOF arm from CAD, with joint friction, a payload and an encoder model;
+% * derive and verify its kinematics, trajectory and dynamics;
+% * design PID and CTC to the same response speed;
+% * compare them over 2 controllers x 3 payloads x 3 friction levels, with perfect and realistic sensors and with normal and tight motor limits;
+% * explain every loss of accuracy.
+
+%% 2. System architecture
+% The arm is the waist-shoulder-elbow arm of the open-source repository
+% abdelhalimbmd1-cpu/3dof-robot-arm-ctc (MIT licence). Only its CAD and
+% data files were used; the model was rebuilt with |smimport| and all code
+% was written by the group. Masses and inertias come from the CAD data
+% file. A gripper frame 0.360 m from the elbow axis carries the payload as a
+% point mass.
+%
+% The closed loop (Figure 1) runs:
+%
+% $$\mbox{Trajectory} \rightarrow \mbox{Controller (1 kHz)} \rightarrow \mbox{torque limit} \rightarrow -\,\mbox{friction} \rightarrow \mbox{Simscape arm} \rightarrow \mbox{sensors} \rightarrow \mbox{Controller}$$
+%
+% * *Controller:* an atomic subsystem sampled at 1 kHz holds both controllers; |ctrl.mode| selects PID (1) or CTC (2).
+% * *Torque limit:* a Saturation block at |tauMax.active| (motor limits).
+% * *Friction:* computed from the true joint speed and subtracted after the motor limit, because friction belongs to the arm, not the motor.
+% * *Sensors:* |sensor.mode| selects perfect sensing (1) or a 4096-count encoder model (2).
+% * *Solver:* variable-step |daessc| (stiff), maximum step 1 ms.
+% * *Parameters:* every number is in one file, |params/params.m|, and |setup_sim| must be run before each simulation.
+
+try
+    open_system('robot_arm');
+    modelPng = fullfile(resDir, 'model_top.png');
+    print('-srobot_arm', '-dpng', '-r150', modelPng);
+    figure('Position', [100 100 1000 420]);
+    image(imread(modelPng));  axis image off
+catch
+    disp('[Model picture not available: insert a screenshot of robot_arm.slx here]');
+end
+
+%%
+% *Figure 1.* Top level of the Simulink model |robot_arm.slx|.
+%
+% The task is a pick-and-place cycle through these points (world frame,
+% floor below the waist axis, z up):
+
+stations = table(["Home"; "Station A"; "Station B"], ...
+    [station.home(1); station.A(1); station.B(1)], ...
+    [station.home(2); station.A(2); station.B(2)], ...
+    [station.home(3); station.A(3); station.B(3)], ...
+    round(rad2deg([traj.qWay(:,1)'; traj.qWay(:,3)'; traj.qWay(:,7)']), 2), ...
+    'VariableNames', {'Point', 'x_m', 'y_m', 'z_m', 'JointAngles_deg'})
+
+%%
+% Each move is a quintic polynomial per joint (zero speed and acceleration at
+% both ends): home to above A 2 s, down 1 s, pause 0.5 s, up 1 s, above A
+% to above B 2 s, down 1 s, pause 0.5 s, up 1 s, back home 2 s. Above A and
+% B are 0.10 m higher than the stations.
+
+%% 3. Frames, kinematics and trajectory
+% [Arnold: write this section. The key facts from the notebook are below;
+% explain the method and keep the numbers.]
+%
+% * *DH frames:* classic DH, frame 0 on the floor under the waist axis. $a_1 = -0.01266$ m (the shoulder axis sits 12.7 mm behind the waist axis), $\alpha_1 = 90^\circ$, $d_1 = 0.32151$ m, $L_1 = 0.31687$ m, $L_2 = 0.360$ m.
+% * *DH angles and Simscape angles differ:* $q_{dh} = s \circ q_{sim} + q_0$ with $s = [-1, -1, -1]$ and $q_0 = [0, -41.11, -48.89]^\circ$ (|sim2dh.m|, |dh2sim.m|). Every signal in the loop uses Simscape angles.
+% * *Forward kinematics* |fk.m| matches the Simscape model at 100 random poses to within 0.004 mm (|test_fk|).
+% * *Inverse kinematics* |ik.m|: waist from atan2, shoulder and elbow from the two-link solution; IK then FK returns the same point to within 4e-16 m over 200 poses (|test_ik|).
+% * *Trajectory* |buildTrajectory.m|: IK at every waypoint, then quintics; hits every waypoint exactly with zero speed, no jumps (|test_trajectory|). The tip passes within 0.15 mm of A and B in simulation with PID.
+
+dhTable = table((1:3)', [geom.a1; geom.L1; geom.L2], [90; 0; 0], [geom.d1; 0; 0], ...
+    ["q1 (waist)"; "q2 (shoulder)"; "q3 (elbow)"], ...
+    'VariableNames', {'Link', 'a_m', 'alpha_deg', 'd_m', 'theta'})
+
+%% 4. Joint friction and encoder models
+% [Arnold: write this section around the facts below.]
+%
+% Each joint's friction torque is a viscous part plus a smoothed Coulomb part:
+%
+% $$\tau_f = b\,\dot{q} + F_c \tanh\!\left(\dot{q}/v_s\right), \qquad v_s = 0.01\ \mbox{rad/s}$$
+%
+% The tanh replaces the jump at zero speed, which keeps the solver stable.
+% Coulomb levels are a share of each joint's peak torque on the 1.0 kg cycle
+% (low 5 percent, high 15 percent); peak rather than holding torque is used
+% because the waist carries no gravity load. $b$ is set so the viscous part
+% equals $F_c$ at the joint's top speed, so at full speed "high" friction is
+% about 30 percent of peak torque.
+
+[FcLow, bLow]   = frictionLevel('low',  friction);
+[FcHigh, bHigh] = frictionLevel('high', friction);
+frictionLevels = table(["Waist"; "Shoulder"; "Elbow"], round(FcLow, 3), round(bLow, 3), ...
+    round(FcHigh, 3), round(bHigh, 3), ...
+    'VariableNames', {'Joint', 'Fc_low_Nm', 'b_low_Nms', 'Fc_high_Nm', 'b_high_Nms'})
+
+%%
+% The encoder rounds each angle to 4096 counts per turn (0.088 degrees),
+% samples at 1 kHz and estimates speed by differencing through a 10 ms
+% low-pass filter. One count moves the gripper by up to about 1 mm.
+% |test_friction|, |test_encoder| and the block tests confirm both models.
+% [Arnold: add the result of the "Check friction" test.]
+
+%% 5. Dynamics and the check against Simscape
+% [Charifa: write this section around the facts below.]
+%
+% The dynamics use the recursive Newton-Euler method (|rne.m|): an outward
+% pass for link velocities and accelerations, with gravity included as an
+% upward base acceleration, then an inward pass for forces and torques. Link
+% masses, centres of mass and inertias are moved from the CAD frames into
+% the DH frames (|linkParamsDH.m|), and the payload is added to link 3 as a
+% point mass. The model gives
+%
+% $$\tau = M(q)\ddot{q} + C(q,\dot{q})\dot{q} + G(q)$$
+%
+% with $G(q) = \mathrm{rne}(q,0,0)$, $C(q,\dot q)\dot q = \mathrm{rne}(q,\dot q,0) - G(q)$
+% and column $k$ of $M(q)$ equal to $\mathrm{rne}(q,0,e_k) - G(q)$.
+%
+% * *Lagrange cross-check* (|lagrangeCheck|): mass matrix within 1.2e-8 kg m^2, gravity within 6.5e-9 N m.
+% * *Sanity checks:* $M(q)$ symmetric and positive definite at 200 poses.
+% * *Against Simscape* (|simscapeDynamicsCheck|): along the full cycle the torques agree to within 0.024 percent of peak for every payload, about 100 times inside the 2 percent target (table below, Figure 2).
+
+pct = reshape([D.res.pct], 3, []).';
+dynamicsCheck = table([D.res.payload]', round(pct, 3), ...
+    round(reshape([D.res.peakPlan], 3, []).', 2), ...
+    'VariableNames', {'Payload_kg', 'RMSdiff_pctOfPeak', 'PeakTorque_Nm'})
+
+figure('Position', [100 100 900 600]);
+image(imread(fullfile(resDir, 'charifa_torque_comparison.png')));  axis image off
+
+%%
+% *Figure 2.* Joint torques from Newton-Euler against Simscape over one
+% cycle, 1.0 kg payload: the curves overlap.
+
+%% 6. Motor torque limits
+% [Charifa: write this section.] The limits are set from the torque the
+% planned 1.0 kg cycle needs (no friction): *normal* at 120 percent of peak
+% (rounded up) and *tight* at 80 percent of peak (rounded down), for the
+% saturation test.
+
+motorLimits = table(["Waist"; "Shoulder"; "Elbow"], round(D.peak(:), 3), round(D.rmsT(:), 3), ...
+    round(D.topSpeed(:), 3), D.limNormal(:), D.limTight(:), ...
+    'VariableNames', {'Joint', 'Peak_Nm', 'RMS_Nm', 'TopSpeed_rads', 'Normal_Nm', 'Tight_Nm'})
+
+%% 7. Controller design
+% *Independent-joint PID.* Each joint is treated as a single inertia,
+% $J\ddot{q} = \tau$, with $J$ taken from the diagonal of $M(q)$ at a pose in
+% the middle of the cycle (above A, 0.5 kg): $J = [0.32, 0.41, 0.13]$
+% kg m^2. The gains give each joint a critically damped response:
+%
+% $$K_p = J\omega_n^2, \qquad K_d = 2\zeta\omega_n J, \qquad K_i = J\omega_n^3/10, \qquad \zeta = 1$$
+%
+% $K_i$ is 20 times below the stability limit $2J\omega_n^3$ but still
+% removes gravity sag in well under a second. The control law
+% (|pid_ctrl.m|) uses the measured speed for damping, and clamping
+% anti-windup stops the integral while the torque is at its limit:
+%
+% $$\tau = K_p e + K_i \int e\,dt + K_d(\dot{q}_d - \dot{q})$$
+%
+% *Computed-torque control.* CTC uses the full model to choose the torque
+% that gives the joints a chosen error response:
+%
+% $$\tau = M(q)\left(\ddot{q}_d + K_v\dot{e} + K_p e\right) + C(q,\dot{q})\dot{q} + G(q), \qquad K_p = \omega_n^2, \ K_v = 2\omega_n$$
+%
+% computed in one call to the Newton-Euler model (|ctc_torque.m|), with
+% the payload fixed at 0.5 kg and no friction.
+%
+% *Choosing* $\omega_n$. On the full cycle (PID, 0.5 kg, no friction) the
+% tip error falls roughly as $1/\omega_n^2$, while the peak torque does not
+% change, so the motor limit does not restrict $\omega_n$; encoder noise in
+% the torque does. $\omega_n = 30$ rad/s was chosen for both controllers.
+
+wnSweep = table([20; 25; 30], [2.34; 1.31; 0.81], [4.79; 2.59; 1.56], [0.65; 0.30; 0.15], ...
+    'VariableNames', {'wn_rads', 'TipRMS_mm', 'TipMax_mm', 'TipAtA_mm'})
+pidGains = table(["Waist"; "Shoulder"; "Elbow"], ctrl.J, round(ctrl.Kp, 1), round(ctrl.Kd, 1), round(ctrl.Ki, 0), ...
+    'VariableNames', {'Joint', 'J_kgm2', 'Kp_Nm_per_rad', 'Kd_Nms_per_rad', 'Ki_Nm_per_rads'})
+
+%%
+% *Step tests* ($\omega_n$ = 20 rad/s, 10 degree step on one joint): overshoot
+% 13 to 18 percent, settling 0.25 to 0.71 s, no final error. The overshoot
+% comes from the zero that error-based damping adds, and helps PID follow a
+% moving target. A fast shoulder step pulls the elbow 2.65 degrees off
+% target: the coupling that independent-joint PID ignores. Clamping
+% anti-windup settled 23 percent faster than none in a saturated step.
+%
+% *Fairness rules.* Both controllers get the same trajectory, the same
+% $\omega_n$, the same torque limits and the same sensors. Both were tuned
+% on the nominal case (0.5 kg, no friction) and the gains were then frozen
+% for every test.
+
+%% 8. Test plan
+% |runCampaign.m| runs one full cycle for every combination of:
+%
+% * controller: PID, CTC;
+% * payload carried: 0, 0.5 or 1.0 kg (CTC always assumes 0.5 kg);
+% * joint friction: none, low, high (CTC always assumes none).
+%
+% That is 18 runs, repeated three times: perfect sensors with the normal
+% limit (main result), the 4096-count encoder with the normal limit, and
+% perfect sensors with the tight limit. Each run starts with a 2 s hold at
+% home, so the PID integral can take up gravity, and errors are measured
+% after it. For each run the script logs the RMS and largest tip error, the
+% tip error at the end of the pauses at A and B, the joint errors, the peak
+% torque and the time spent at the torque limit. The tip error is the
+% distance between the measured gripper position and the forward
+% kinematics of the desired joint angles.
+%
+% *What "model mismatch" means.* CTC's model is exact in everything except
+% two quantities the tests change on purpose:
+
+mismatch = table(["Link masses, inertias, lengths"; "Payload at the gripper"; "Joint friction"], ...
+    ["CAD data (Newton-Euler)"; "0.5 kg"; "none"], ...
+    ["same CAD data in Simscape"; "0, 0.5 or 1.0 kg"; "none, low or high"], ...
+    ["exact (within 0.024 percent)"; "mismatch at 0 and 1.0 kg"; "mismatch when on"], ...
+    'VariableNames', {'PartOfModel', 'CTC_assumes', 'Arm_has', 'Match'})
+
+%%
+% "Model correct" therefore means 0.5 kg with no friction: the one condition
+% in nine where CTC knows everything about the arm. The others stand in for
+% a real robot carrying an object of unknown weight, or with gearbox
+% friction that changes with wear and temperature. PID has no model, so it
+% cannot be mismatched in this sense; its integral builds up whatever torque
+% is missing.
+
+%% 9. Results
+% Table: tip error with perfect sensors and the normal limit (mm). "Station"
+% is the mean of the errors at A and B at the end of the pauses.
+
+resultsPerfect = campaignTable(P.T)
+
+barsByFriction(P.T, {'TipRMS_mm'}, 'Tip RMS error (mm)', ...
+    'Perfect sensors, normal limit: RMS tip error over the cycle', colPID, colCTC);
+
+%%
+% *Figure 3.* RMS tip error for all 18 runs, log scale. CTC is far better
+% only at 0.5 kg with no friction.
+
+barsByFriction(P.T, {'TipA_mm', 'TipB_mm'}, 'Tip error at A and B (mm)', ...
+    'Perfect sensors, normal limit: error at the end of the pauses', colPID, colCTC);
+
+%%
+% *Figure 4.* Tip error at the stations at the end of each pause, log scale.
+
+plotTimeCases(P, colPID, colCTC, {0.5, "none", 'Model correct: 0.5 kg, no friction'; ...
+                                  1.0, "high", 'Model mismatch: 1.0 kg, high friction'});
+
+%%
+% *Figure 5.* Tip error over one cycle in the best and the worst condition.
+%
+% *Findings.*
+%
+% # *CTC wins only when its model is exactly right:* 0.02 mm against PID's 0.81 mm, about 50 times better. In the other 8 conditions PID is more accurate, by 1.7 to 4.6 times.
+% # *The direction of the payload error does not matter:* 0.5 kg too light or too heavy gives CTC the same 3.2 to 3.3 mm.
+% # *PID barely notices the payload* (0.71 to 0.97 mm from 0 to 1.0 kg); friction affects it more.
+% # *Friction costs CTC far more than PID:* at 0.5 kg, 0.02 to 4.57 mm for CTC against 0.81 to 1.43 mm for PID.
+% # At 0.5 kg with low friction CTC is slightly better at the stations but worse over the cycle.
+%
+% *With the encoder.* The ranking is unchanged, but both controllers stop
+% near 0.4 mm at the stations, the encoder's resolution, so in the nominal
+% case CTC is 2 times better instead of 50:
+
+resultsEncoder = campaignTable(E.T)
+
+%%
+% The encoder also adds a torque ripple of about 3 N m while the joints move
+% (each count step is seen in the speed estimate). It does not change the
+% accuracy and affects both controllers equally.
+
+%% 10. Failure analysis
+% Each loss of accuracy was predicted from the dynamics model at station A
+% and compared with the simulation.
+%
+% *10.1 Payload mismatch.* At standstill CTC's feedback has to supply the
+% gravity torque its model gets wrong, which needs an error:
+%
+% $$M(q)\,K_p\,e = G_{actual}(q) - G_{model}(q) \quad\Rightarrow\quad e = \left(K_p M(q)\right)^{-1}\Delta G(q)$$
+
+qA = traj.qWay(:,3);
+Kp = ctrl.wn^2;
+[M5, ~, G5] = dynamicsTerms(qA, zeros(3,1), 0.5, rob);
+Jtip = tipJacobian(qA, geom);
+pay = [0; 1.0];  dG = zeros(2,3);  eDeg = zeros(2,3);  predTip = zeros(2,1);  measTip = zeros(2,1);
+for k = 1:2
+    [~, ~, Gm] = dynamicsTerms(qA, zeros(3,1), pay(k), rob);
+    e = (Kp * M5) \ (Gm - G5);
+    dG(k,:) = (Gm - G5)';  eDeg(k,:) = rad2deg(e)';
+    predTip(k) = 1000 * norm(Jtip * e);
+    measTip(k) = mean([pickT(P.T, "CTC", pay(k), "none", 'TipA_mm'), pickT(P.T, "CTC", pay(k), "none", 'TipB_mm')]);
+end
+payloadMismatch = table(pay, round(dG, 2), round(eDeg, 3), round(predTip, 2), round(measTip, 2), ...
+    'VariableNames', {'Payload_kg', 'DeltaG_Nm', 'PredictedJointError_deg', 'PredictedTip_mm', 'MeasuredTip_mm'})
+
+%%
+% The prediction matches the simulation to within 0.02 mm, so the payload
+% mismatch explains all of CTC's offset. It does not shrink during the
+% pause, because CTC has no integral term; raising $\omega_n$ would shrink it
+% as $1/\omega_n^2$, at the cost of more encoder noise in the torque.
+%
+% *10.2 Joint friction.* Near standstill a joint only moves again when the
+% controller's push $M K_p e$ exceeds $F_c$, so it can stop anywhere inside a
+% band around the target. The band edge is $e = (K_p M)^{-1} F_c$, with each
+% joint's sign set by the direction it arrives from:
+
+lev = ["low"; "high"];  bandLo = zeros(2,1);  bandHi = zeros(2,1);  measF = zeros(2,1);
+for k = 1:2
+    Fc = frictionLevel(char(lev(k)), friction);
+    r = [];
+    for s2 = [-1 1]
+        for s3 = [-1 1]
+            r(end+1) = 1000 * norm(Jtip * ((Kp * M5) \ (Fc(:) .* [0; s2; s3]))); %#ok<AGROW>
+        end
+    end
+    bandLo(k) = min(r);  bandHi(k) = max(r);
+    measF(k) = mean([pickT(P.T, "CTC", 0.5, lev(k), 'TipA_mm'), pickT(P.T, "CTC", 0.5, lev(k), 'TipB_mm')]);
+end
+frictionBand = table(lev, round([bandLo bandHi], 2), round(measF, 2), ...
+    'VariableNames', {'Friction', 'PredictedBandEdge_mm', 'MeasuredCTC_mm'})
+
+%%
+% Both measurements lie inside the band, below its edge: the tanh in the
+% friction model acts near zero speed as a very strong damper rather than a
+% true lock, so the joint keeps creeping towards the target during the
+% pause. PID's integral does overcome friction, but needs about as long as
+% the 0.5 s pause to build up the extra torque, so it still ends about 1.6
+% mm short at the stations under high friction.
+%
+% *10.3 Torque limit below the holding torque.* With the tight limit both
+% controllers fail. The cycle is slow, so almost all of the shoulder torque
+% holds up weight, and the tight limit is below the torque needed just to
+% hold the arm still (values in bold exceed it):
+
+poses = ["Home, elbow"; "Above A, shoulder"; "Station A, shoulder"];
+qPose = traj.qWay(:, [1 2 3]);  jointOf = [3 2 2];
+hold_ = zeros(3,3);
+for i = 1:3
+    for k = 1:3
+        [~, ~, G] = dynamicsTerms(qPose(:,i), zeros(3,1), (k-1)*0.5, rob);
+        hold_(i,k) = abs(G(jointOf(i)));
+    end
+end
+holdingTorque = table(poses, round(hold_, 1), tauMax.tight(jointOf(:)), ...
+    'VariableNames', {'Pose', 'Holding_Nm_0_05_10kg', 'TightLimit_Nm'})
+
+plotTimeCases(Tt, colPID, colCTC, {0.5, "none", 'Tight limit: 0.5 kg, no friction'; ...
+                                   1.0, "high", 'Tight limit: 1.0 kg, high friction'});
+
+%%
+% *Figure 6.* Tip error over one cycle with the tight limit. With 0.5 kg,
+% PID loses hold at A and at B but recovers each time the arm lifts; CTC
+% never recovers.
+
+plotTightJoints(Tt, colPID, colCTC);
+
+%%
+% *Figure 7.* Shoulder and elbow errors with the tight limit, 0.5 kg, no
+% friction. Under PID only the shoulder sags; under CTC the shoulder and
+% elbow are driven apart.
+%
+% The difference comes from the coupling in CTC's torque. The mass matrix
+% links the shoulder to the elbow; once the shoulder falls behind, the term
+% $M_{32} K_p e_2$ alone demands far more elbow torque than the limit allows:
+
+couplingElbowTorque_Nm = round(M5(3,2) * Kp * deg2rad(8), 1)   % for an 8 degree shoulder error at A
+
+%%
+% The elbow saturates and is pushed off its own target, the folded arm then
+% needs even more torque, and the error feeds itself. PID's loops are
+% independent, so a shoulder error never reaches the elbow's command.
+% Coupling that helps CTC when torque is available becomes its failure path
+% when it is not. No controller can make torque the motor does not have:
+% motors for this task must be sized on the holding torque at the stations,
+% plus friction, plus a margin.
+%
+% *10.4 What limits PID.* Its integral removes payload and friction errors
+% given time. What remains is lag behind the moving target (0.8 mm RMS at
+% $\omega_n$ = 30 rad/s), too little pause time for the integral under high
+% friction, the encoder's resolution (about 0.4 mm), and the coupling and
+% changing inertia it ignores (the waist inertia varies about five times over
+% the cycle and payloads).
+
+%% 11. Conclusions and further work
+% * CTC is the better controller only when its model is complete: payload known and friction compensated. Then it is about 50 times more accurate than PID with perfect sensors, and 2 times with a realistic encoder.
+% * A 0.5 kg payload error, or friction of 5 to 15 percent of peak torque, is enough to make it 2 to 5 times worse than PID, because it has no integral action.
+% * Under motor saturation CTC's joint coupling makes it fail worse than PID, which recovers once torque is available again.
+% * The errors were predicted from the model to within 0.02 mm (payload) and inside the predicted band (friction), so the explanation is quantitative, not only qualitative.
+%
+% *Further work:* add an integral term or a friction-compensation term to
+% CTC and repeat the campaign; estimate the payload online; size the motors
+% on holding torque and re-run the saturation test.
+
+%% 12. Risk assessment
+% [All: agree and complete. Suggested rows from what actually happened:]
+
+risks = table( ...
+    ["Source model files saved in a newer MATLAB release"; ...
+     "Different angle conventions (CAD, Simscape, DH)"; ...
+     "Stale parameters or cached model data"; ...
+     "Team members on different MATLAB releases"; ...
+     "Late hand-offs between members"; ...
+     "Tight limit makes the arm uncontrollable"], ...
+    ["Could not open the author's .slx files"; ...
+     "Tip error up to 0.98 m between fk.m and the CAD"; ...
+     "Tests silently use old values"; ...
+     "Charifa (R2023a) cannot open R2024b models"; ...
+     "Campaign slips into the last day"; ...
+     "Saturation test shows collapse, not a controller comparison"], ...
+    ["Rebuilt the model from CAD with smimport"; ...
+     "sim2dh/dh2sim conversion, checked by test_fk to 0.004 mm"; ...
+     "setup_sim before every run; clear robotModel"; ...
+     "Model exported to R2023a after each change"; ...
+     "Daily check-ins; Benedict covered friction levels"; ...
+     "Analysed with holding torques; reported as a failure case"], ...
+    'VariableNames', {'Risk', 'Consequence', 'Mitigation'})
+
+%% 13. Individual contributions
+% [Each member writes their own statement.]
+%
+% * *Benedict Kweku Amoako:* [control loop, PID and CTC, test campaign, failure analysis, integration, report assembly]
+% * *Arnold Kimkpe:* [frames, kinematics, trajectory, friction and encoder models]
+% * *Charifa Bance:* [Newton-Euler and Lagrange dynamics, Simscape check, motor torque limits]
+%
+% *Use of AI tools.* [State how AI tools were used, as the course requires.]
+
+%% References
+% # RE5121 Foundations of Robotics lecture notes, Units 1 to 6, Academic City University, 2026.
+% # abdelhalimbmd1-cpu, "3dof-robot-arm-ctc", GitHub repository, MIT licence: CAD, robot_arm.xml and data file of the arm.
+% # [Add any textbooks or papers you used.]
+%
+% *Reproducing the results.* The code is at
+% <https://github.com/amoakobenedict/RE5121_GroupB_Mini-Project>. In MATLAB
+% R2024b run |startup|, then |runAll| (all tests and the three campaigns,
+% about 20 minutes). The engineering notebook |docs/notebook.md| records
+% every decision, test and fix by date.
+
+%% Local functions (used above)
+
+function v = pickT(T, c, m, f, field)
+% value of one column for one controller / payload / friction
+row = T.Controller == c & abs(T.Payload_kg - m) < 1e-9 & T.Friction == f;
+v = T.(field)(row, :);
+end
+
+function R = campaignTable(T)
+% one row per payload and friction, PID and CTC side by side (mm)
+fr = repelem(["none"; "low"; "high"], 3);
+pl = repmat([0; 0.5; 1.0], 3, 1);
+v = zeros(9, 4);
+for k = 1:9
+    v(k,1) = pickT(T, "PID", pl(k), fr(k), 'TipRMS_mm');
+    v(k,2) = pickT(T, "CTC", pl(k), fr(k), 'TipRMS_mm');
+    v(k,3) = mean([pickT(T, "PID", pl(k), fr(k), 'TipA_mm'), pickT(T, "PID", pl(k), fr(k), 'TipB_mm')]);
+    v(k,4) = mean([pickT(T, "CTC", pl(k), fr(k), 'TipA_mm'), pickT(T, "CTC", pl(k), fr(k), 'TipB_mm')]);
+end
+R = table(fr, pl, round(v(:,1), 2), round(v(:,2), 2), round(v(:,3), 2), round(v(:,4), 2), ...
+    'VariableNames', {'Friction', 'Payload_kg', 'PID_RMS', 'CTC_RMS', 'PID_station', 'CTC_station'});
+end
+
+function barsByFriction(T, fields, ylab, ttl, colPID, colCTC)
+% grouped bars, one panel per friction level, log scale, values on the bars
+fr = ["none", "low", "high"];  pl = [0 0.5 1.0];
+fig = figure('Position', [100 100 1100 380]);
+tl = tiledlayout(fig, 1, 3, 'TileSpacing', 'compact');
+for i = 1:3
+    nexttile(tl);
+    Y = zeros(3, 2);
+    for j = 1:3
+        Y(j,1) = mean(cellfun(@(f) pickT(T, "PID", pl(j), fr(i), f), fields));
+        Y(j,2) = mean(cellfun(@(f) pickT(T, "CTC", pl(j), fr(i), f), fields));
+    end
+    b = bar(Y, 'grouped');
+    b(1).FaceColor = colPID;  b(2).FaceColor = colCTC;
+    set(gca, 'YScale', 'log');  ylim([0.002 20]);  b(1).BaseValue = 0.002;
+    for s = 1:2
+        text(b(s).XEndPoints, b(s).YEndPoints, compose('%.2f', b(s).YData), ...
+             'HorizontalAlignment', 'center', 'VerticalAlignment', 'bottom', 'FontSize', 8);
+    end
+    xticklabels({'0 kg', '0.5 kg (model)', '1.0 kg'});
+    title(fr(i) + " friction");  grid on
+    if i == 1, ylabel(ylab);  legend('PID', 'CTC', 'Location', 'northwest'); end
+end
+title(tl, ttl);
+end
+
+function plotTimeCases(S, colPID, colCTC, cases)
+% tip error over the cycle for PID and CTC, one panel per case
+fig = figure('Position', [100 100 900 520]);
+tl = tiledlayout(fig, size(cases, 1), 1, 'TileSpacing', 'compact');
+for s = 1:size(cases, 1)
+    nexttile(tl);  hold on
+    for c = ["PID", "CTC"]
+        idx = find(S.T.Controller == c & abs(S.T.Payload_kg - cases{s,1}) < 1e-9 & S.T.Friction == cases{s,2});
+        col = colPID;  if c == "CTC", col = colCTC; end
+        plot(S.runs{idx}.t, S.runs{idx}.etip, 'Color', col, 'LineWidth', 1.2);
+    end
+    hold off;  grid on;  title(cases{s,3});  ylabel('tip error (mm)');
+    legend('PID', 'CTC', 'Location', 'northeast');
+end
+xlabel('time in cycle (s)');
+end
+
+function plotTightJoints(S, colPID, colCTC)
+% shoulder and elbow errors, tight limit, 0.5 kg, no friction
+fig = figure('Position', [100 100 900 420]);
+tl = tiledlayout(fig, 1, 2, 'TileSpacing', 'compact');
+names = {'Shoulder', 'Elbow'};
+for j = 1:2
+    nexttile(tl);  hold on
+    for c = ["PID", "CTC"]
+        idx = find(S.T.Controller == c & abs(S.T.Payload_kg - 0.5) < 1e-9 & S.T.Friction == "none");
+        col = colPID;  if c == "CTC", col = colCTC; end
+        plot(S.runs{idx}.t, S.runs{idx}.eq(:, j+1), 'Color', col, 'LineWidth', 1.2);
+    end
+    hold off;  grid on;  title([names{j} ' error']);  xlabel('time in cycle (s)');
+    if j == 1, ylabel('joint error (deg)');  legend('PID', 'CTC', 'Location', 'best'); end
+end
+title(tl, 'Tight limit, 0.5 kg, no friction');
+end
+
+function J = tipJacobian(q, geom)
+% numerical Jacobian of the tip position (m) with respect to the Simscape joint angles
+J = zeros(3);  h = 1e-7;
+for k = 1:3
+    dq = zeros(3,1);  dq(k) = h;
+    pPlus  = fk(sim2dh(q + dq, geom), geom);
+    pMinus = fk(sim2dh(q - dq, geom), geom);
+    J(:,k) = (pPlus.p(:) - pMinus.p(:)) / (2*h);
+end
+end

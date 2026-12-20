@@ -32,9 +32,11 @@ fprintf('tested %d poses, %d unreachable\n', n, nUnreachable);
 fprintf('worst round-trip position error: %.3e m\n', worstErr);
 
 %% The agreed stations, against the Simscape angles in the notebook
-expected_deg = [  0  -108.19  58.99;    % home
-                 45   -43.09  21.51;    % station A
-                -45   -43.09  21.51];   % station B
+% (17 Dec table, L2 = 0.36 m). Home is taken from q_home in params.m, so the
+% check follows whichever home option params.m uses.
+expected_deg = [rad2deg(q_home(:))';    % home (option B: 0 -121.45 62.17)
+                 45   -63.28  44.62;    % station A
+                -45   -63.28  44.62];   % station B
 points = {station.home, station.A, station.B};
 qGuess = [0; pi/4; -pi/2];
 worstStation = 0;

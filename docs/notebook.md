@@ -10,8 +10,8 @@ Each entry: what was done, settings used, result, problems and fixes, next step.
 - **MATLAB release:** R2024b
 - **Products used:** Simulink, Simscape, Simscape Multibody
 - **Also installed:** Peter Corke's Robotics Toolbox (for cross-checking our own code only)
-- **Full product list:** _paste the output of `ver` here_
-- **Repository:** _add the GitHub URL here_; folders model/, params/, kinematics/, dynamics/, control/, tests/, results/, docs/; one branch per member
+- **Full product list** (`ver`, 18 Dec): MATLAB 24.2 (R2024b), Simulink 24.2, Simscape 24.2, Simscape Multibody 24.2, Robotics System Toolbox 24.2, Symbolic Math Toolbox 24.2, Robotics Toolbox for MATLAB 10.4 (Peter Corke). Charifa runs R2023a.
+- **Repository:** https://github.com/amoakobenedict/RE5121_GroupB_Mini-Project; folders model/, params/, kinematics/, dynamics/, control/, tests/, results/, docs/; one branch per member
 - **Path set-up:** `startup.m` at the top of the repo runs `addpath(genpath(pwd))`, so every member's MATLAB finds the model, STEP files and params.m
 
 ---
@@ -102,7 +102,7 @@ If the waist joint lines were swapped, the waist angles change sign.
 
 **Cycle timing** (one quintic move per segment): home → above A 2.0 s, down 1.0 s, pause 0.5 s, up 1.0 s, above A → above B 2.0 s, down 1.0 s, pause 0.5 s, up 1.0 s, above B → home 2.0 s. **Total 11 s.** The final position error is measured at the end of each pause.
 
-**Visual check:** marker spheres (radius 15 mm) fixed to the world at each station. With the joints' position targets set to the angles above, Update Diagram (Ctrl+D) shows the tip inside each marker. _Note the Transform Sensor reading at A and B here._
+**Visual check:** marker spheres (radius 15 mm) fixed to the world at each station. With the joints' position targets set to the angles above, Update Diagram (Ctrl+D) shows the tip inside each marker. **Transform Sensor reading** (measured 18 Dec with home option B and L2 = 0.36 m; PID, 0.5 kg, no friction, end of each pause): A [280.1, −280.1, 100.1] mm, 0.15 mm from the target; B [280.1, 280.1, 100.1] mm, 0.14 mm from the target.
 
 ---
 
@@ -239,14 +239,14 @@ These entries are left as written; the points below supersede them.
 **Changes to Arnold's files** (he reviews and commits them as his own):
 - `fk.m`, `ik.m`: same maths; now take `geom` as an input instead of loading params.m on every call (faster in loops, and needed inside MATLAB Function blocks). `ik.m` takes the joint limits as an input too.
 - `buildTrajectory.m`: converts the waypoints to **Simscape angles** before fitting the quintics, so the trajectory block outputs angles the controllers use directly. First IK guess changed to elbow-up (`[atan2(y,x); pi/4; -pi/2]`). Warns if the first waypoint is not `q_home`. Also returns `traj.qWayDH`.
-- `test_ik.m`: also checks the stations against the agreed joint angles. `test_trajectory.m`: also checks the start equals `q_home` and the tip passes through A and B. Both pass in a check run in Octave with the CAD values. _Rerun in MATLAB: result_
+- `test_ik.m`: also checks the stations against the agreed joint angles. `test_trajectory.m`: also checks the start equals `q_home` and the tip passes through A and B. Both pass in a check run in Octave with the CAD values. **MATLAB rerun, 18 Dec:** test_trajectory PASS (start 0.002° from `q_home`, waypoint error 1e-15 rad, tip at A and B 6e-17 m, cycle 11.00 s); test_ik round trip PASS (200 poses, 3.6e-16 m); its station check first reported FAIL because it still compared against the 15 Dec angles (worked out for L2 = 0.250 m and the old home). The angles ik.m returned match the 17 Dec table exactly, so the test's expected values were updated: home now comes from `q_home`, A and B from the 17 Dec table. **Rerun after the update: PASS** (all three stations within 0.005° of the table).
 - `test_fk.m`: converts angles with sim2dh, finds the joints and the World/tip blocks by name (inside the Arm subsystem), handles the solver's deg units, tries the other waist sign, and calls `setup_sim`.
 - `frictionTorque.m`: unchanged maths; note added that it returns the **resisting** torque (positive with positive speed), so it is subtracted.
 
 **Merged into robot_arm.slx**
 - **Trajectory:** Arnold's TrajectoryGen block replaces the three Constants inside the Trajectory subsystem. Inputs: Clock → `t`, Constant `traj.coeffs` → `coeffs`, Constant `traj.tBounds` → `tBounds`. Outputs mapped by meaning: his `q` → `qd`, his `qd` → `dqd`, his `qdd` → `ddqd` (in his files `qd` means speed; in the loop it means desired angle). After 11 s it holds the last point (home).
-- **Friction:** the Friction block now calls `frictionTorque(dq(:), fric_b(:), fric_Fc(:), fric_vs)` on the **true** joint speed; the Sum before the Arm changed from `++` to `+-`. _Confirm Sum signs set to +-_
-- **Encoder:** Arnold's EncoderModel block (with Constants `encoderCounts`, `encoderTs`, `encoderTauFilt`) inside Sensors → Encoder; `q` → `qTrue`, `qEnc` → `q_enc`, `qdEnc` → `dq_enc`; the `dq` input ends in a Terminator. **Sample time set to `encoderTs`**, because the model is variable-step (his harness was fixed-step 1 ms). His `encoderOn` switches are not used; `sensor.mode` picks perfect vs encoder. _Confirm done_
+- **Friction:** the Friction block now calls `frictionTorque(dq(:), fric_b(:), fric_Fc(:), fric_vs)` on the **true** joint speed; the Sum before the Arm changed from `++` to `+-`. **Confirmed 18 Dec:** the Sum block's signs are `|+-`, so friction is subtracted.
+- **Encoder:** Arnold's EncoderModel block (with Constants `encoderCounts`, `encoderTs`, `encoderTauFilt`) inside Sensors → Encoder; `q` → `qTrue`, `qEnc` → `q_enc`, `qdEnc` → `dq_enc`; the `dq` input ends in a Terminator. **Sample time set to `encoderTs`**, because the model is variable-step (his harness was fixed-step 1 ms). His `encoderOn` switches are not used; `sensor.mode` picks perfect vs encoder. **Confirmed 18 Dec:** compiled sample time 0.001 s for both the Encoder subsystem and the EncoderModel block.
 - **Arnold's standalone models** (`trajectory_block.slx`, `friction_block.slx`, `encoder_block.slx`) stay in kinematics/ for his own tests; the maths lives only in the .m files, which both his models and the loop call.
 
 **New and changed shared files**
@@ -262,7 +262,7 @@ With L2 = 0.36 m, the original home point needs the elbow at about −120.5° in
 - **A:** keep home `[0.30 0 0.45]`, widen the elbow placeholder limit to ±130°.
 - **B:** move home to `[0.35 0 0.45]` (elbow about −111° in DH angles).
 
-**Chosen:** _A or B_; `q_home` in params.m updated to match.
+**Chosen: B**, home `[0.35 0 0.45]`. params.m: `station.home = [0.35 0 0.45]`, `q_home = deg2rad([0; -121.45; 62.17])`. Every test since 17 Dec uses this home.
 
 **Joint angles, Simscape convention** (from ik.m + dh2sim; L2 = 0.36 m; original waist wiring):
 
@@ -382,14 +382,9 @@ Clamping settles 23% faster. The very large overshoot is not windup: a 10° move
 
 **Files:** params.m section 8 (ωn, J, gains, `pidKp/Ki/Kd`), `control/pid_ctrl.m`, `tests/step_test.m`, `tests/cycle_test.m`, `tests/withSettle.m`, `tests/getSig.m`.
 
-## Next
+**Next:** computed-torque control as soon as Charifa's `rne` arrives (one line in `ctc_torque.m`: `tau = rne(q, dq, v, m_payload_model)`), then the 18-run campaign.
 
-- Benedict: computed-torque control as soon as Charifa's `rne` arrives (one line in `ctc_torque.m`: `tau = rne(q, dq, v, m_payload_model)`), then the 18-run campaign.
-- Arnold: review and commit the corrected kinematics files; set the friction levels once Charifa's peak torques arrive.
-- Charifa: link data in DH frames; Newton–Euler in Simscape joint angles (or convert with sim2dh); payload now 0.36 m from the elbow; peak torques to Arnold, dynamics block to Benedict.
-- Charifa: Newton–Euler in Simscape joint angles (or convert with sim2dh); payload now 0.36 m from the elbow; peak torques to Arnold, dynamics block to Benedict.
-
-- ---
+---
 
 ## 2026-12-16 – Charifa – Link data in DH frames (step 1)
 
@@ -493,13 +488,7 @@ Run on the lab PC, MATLAB R2023a, `main` branch with Benedict's `model/robot_arm
 
 **Files received from Charifa:** `rne.m`, `rneCore.m`, `robotModel.m`, `dynamicsTerms.m`, `linkParamsDH.m` (into dynamics/) and `test_linkParamsDH.m`, `test_rne.m`, `lagrangeCheck.m`, `simscapeDynamicsCheck.m` (into tests/).
 
-**Her tests** (run during review in MATLAB with the CAD values and L2 = 0.36 m;):
-
-| Test | What it checks | Result |
-| --- | --- | --- |
-| test_linkParamsDH | Link masses, centres of mass and inertias moved into DH frames | PASS |
-| test_rne | Stretched-arm torque against a hand calculation ([0, 12.92, 2.80] N·m); gravity against the slope of the potential energy (5e-9 N·m); M(q) symmetric and positive definite (smallest eigenvalue 0.018) | PASS |
-| lagrangeCheck | Newton–Euler against Lagrange: M within 6e-15, G within 7e-9, full torque within 8e-9 | PASS |
+**Her tests, rerun on my PC (MATLAB R2024b): all PASS.** `test_linkParamsDH`, `test_rne` and `lagrangeCheck` give the results in her 16–17 Dec entries above. I also ran them in Octave during the review, with the same outcome.
 
 **Independent check.** I compared her M(q) and G(q) with my own calculation built straight from the CAD joint frames (the chain that matched Simscape to 0.004 mm), at 16 poses (the stations plus random poses, 0.5 and 1.0 kg). Largest differences: M 1.1e-5 kg·m², G 5e-6 N·m. This rules out a frame mistake that her own tests could not catch, because those compare her code with itself.
 
@@ -511,7 +500,15 @@ Run on the lab PC, MATLAB R2023a, `main` branch with Benedict's `model/robot_arm
 - `setup_sim.m`: now also runs `clear robotModel` and `rob = robotModel()`. robotModel keeps its data in memory, so without the clear it would keep stale values after a change to params.m.
 - `tests/simscapeDynamicsCheck.m`: model name is now a setting (`robot_arm` here, `robot_arm_23a` for Charifa, who uses R2023a); friction is forced to zero, and PID with perfect sensors is forced, so the comparison is clean. It saves `results/charifa_dynamics_check.mat` (peak torque, RMS torque, top speed, both limits).
 
-**simscapeDynamicsCheck result:** _OVERALL PASS / largest RMS difference (% of peak)_
+**simscapeDynamicsCheck result: OVERALL PASS** (target: RMS difference below 2% of peak torque). Rerun on the final model in R2024b, after the edits above; Charifa's own R2023a run (her 17 Dec entry) agrees to within 0.003% of peak. Her rne torques against the torques Simscape needed along the planned cycle:
+
+| Payload | Peak torque, rne (N·m) | RMS difference, % of peak (waist / shoulder / elbow) |
+| --- | --- | --- |
+| 0 kg | [0.539 10.58 2.41] | 0.019 / 0.009 / 0.024 |
+| 0.5 kg | [0.717 12.71 3.93] | 0.019 / 0.007 / 0.013 |
+| 1.0 kg | [0.894 14.84 5.44] | 0.020 / 0.008 / 0.013 |
+
+The largest difference is 0.024% of peak, about 100 times inside the target, so Charifa's dynamics match the Simscape model. The Simscape run was driven by the PID loop, so its peaks include the PID's corrections and run slightly higher (elbow 6.57 against 5.44 N·m at 1.0 kg).
 
 **Torque limits** (pasted into params.m section 7):
 
@@ -520,9 +517,9 @@ Run on the lab PC, MATLAB R2023a, `main` branch with Benedict's `model/robot_arm
 | Normal | 1.1 | 17.9 | 6.6 | 120% of the 1.0 kg peak |
 | Tight | 0.7 | 11.8 | 4.3 | 80% of the 1.0 kg peak |
 
-Values in N·m. Peak torque on the 1.0 kg cycle, no friction: about [0.89 14.8 5.44] N·m.
+Values in N·m. On the 1.0 kg cycle, no friction: peak [0.894 14.842 5.444] N·m, RMS [0.317 12.465 3.233] N·m, top speed [1.473 0.675 0.285] rad/s.
 
-**Check before trusting it in Simulink.** A closed-loop simulation, with Charifa's dynamics as the arm and ctc_torque as the controller (home → above A in 1 s, ωn = 30): largest joint error 0.003° with the right payload; with the payload wrong by 0.5 kg either way, the arm settles about 0.26° off at the shoulder and 0.2° at the elbow. The offset comes from the missing integral term and is in the right direction in both cases.
+**Check before trusting it in Simulink.** A closed-loop simulation in Octave, with Charifa's dynamics as the arm and ctc_torque as the controller (home → above A in 1 s, ωn = 30): largest joint error 0.003° with the right payload; with the payload wrong by 0.5 kg either way, the arm settles about 0.26° off at the shoulder and 0.2° at the elbow. The offset comes from the missing integral term and is in the right direction in both cases.
 
 **For Charifa:** after any change to robot_arm.slx, re-export it for R2023a (Save As → Export model to previous version) as `robot_arm_23a.slx`.
 
@@ -638,10 +635,67 @@ The 0 kg runs with no or low friction gave the same results as campaign 1. Every
 
 ---
 
+## 2026-12-18 – Benedict – Failure analysis: checking each cause against the model
+
+Each cause of lost accuracy was predicted from Charifa's dynamics at station A (Octave, Kp = ωn² = 900, model payload 0.5 kg) and compared with the campaign.
+
+**1. Wrong payload in CTC's model.** At standstill CTC's feedback must make up the gravity torque its model gets wrong: M·Kp·e = G_actual − G_model, so e = (Kp·M)⁻¹·ΔG.
+
+| Actual payload | ΔG at A (N·m) | Predicted joint error | Predicted tip error | Measured at A |
+| --- | --- | --- | --- | --- |
+| 0 kg | [0, +2.00, +0.57] | shoulder 0.27°, elbow 0.04° | 2.35 mm | 2.37 mm |
+| 1.0 kg | [0, −2.00, −0.57] | shoulder −0.27°, elbow −0.04° | 2.35 mm | 2.33 mm |
+
+The prediction matches to within 0.02 mm, so this error is fully explained by the gravity mismatch. It does not shrink with time, because CTC has no integral term. Raising Kp would shrink it (e ∝ 1/ωn²), at the cost of more encoder noise in the torque.
+
+**2. Coulomb friction (model correct, 0.5 kg).** Near standstill the controller's push M·Kp·e must exceed the friction Fc before the joint moves again, so the joint can stop anywhere inside a band around the target. Edge of that band at A, depending on the direction each joint arrives from:
+
+| Friction | Band edge (tip) | Measured at A |
+| --- | --- | --- |
+| Low | 1.0–1.3 mm | 0.48 mm |
+| High | 3.0–3.9 mm | 2.72 mm |
+
+Both measurements sit inside the band. They are below its edge because the tanh in the friction model (vs = 0.01 rad/s) does not truly stick: near zero speed it acts as a very strong damper (Fc/vs ≈ 220 N·m·s/rad at the shoulder, high friction), so the joint keeps creeping towards the target during the 0.5 s pause. With payload and friction errors together, the band edge reaches 5.3 mm; measured 3.36 mm (0 kg) and 3.78 mm (1.0 kg).
+
+**3. Torque limit below the holding torque.** See the Test campaign entry, campaign 3: with the tight limit, the shoulder cannot hold 0.5 kg at A (12.1 N·m needed, 11.8 available) and the elbow cannot hold 1.0 kg at home (5.4 against 4.3). No controller can fix that.
+
+**4. What limits PID.** Its integral term removes payload and friction errors given time. Three things remain:
+- lag behind the moving target during the moves (0.8 mm RMS at ωn = 30, falling as 1/ωn²)
+- too little time in the 0.5 s pause for the integral to overcome high friction (1.6 mm left at A)
+- the encoder's resolution (about 0.4 mm at the stations)
+
+---
+
+## 2026-12-20 – Benedict – Tight limit: why CTC does not recover
+
+Checked the joint errors in `results/campaign_perfect_tight.mat` (runs 3 and 4: 0.5 kg, no friction, tight limit). With the tight limit PID recovers after each station, but CTC never does.
+
+| Controller | Largest shoulder error | Largest elbow error | Time at limit, waist / shoulder / elbow |
+| --- | --- | --- | --- |
+| PID | 32.7° | 0.6° | 0.52 / 4.06 / 0 s |
+| CTC | 135.4° | 167.1° | 1.63 / 8.47 / 7.20 s |
+
+- **PID:** only the shoulder sags (it cannot hold 0.5 kg at A: 12.1 N·m needed, 11.8 available). The elbow stays on target, and the shoulder recovers as soon as the arm lifts.
+- **CTC:** the shoulder and elbow move apart in opposite directions and the elbow sits at its limit for 7.2 s, although the elbow alone has enough torque to hold its pose.
+- **Cause, checked with Charifa's model:** CTC's torque uses the full mass matrix, and at A M(3,2) = 0.117 kg·m². An 8° shoulder error alone makes CTC ask the elbow for 0.117 × 900 × 0.14 rad ≈ 14.7 N·m, more than three times its 4.3 N·m limit. The elbow saturates, is pushed off its target, and the folded arm needs even more torque, so the error grows. PID's loops are independent, so a shoulder error never reaches the elbow.
+- **Wording:** "model wrong" in figures and notes means a **model mismatch**: CTC assumes 0.5 kg and no friction, while the arm has 0, 0.5 or 1.0 kg and none, low or high friction. Everything else in CTC's model is exact (rne matches Simscape to within 0.024% of peak). The time plot's lower panel title in `runCampaign.m` is changed from "Model wrong" to "Model mismatch"; rerun the campaigns to update the saved figures.
+- **Report:** both points are in the failure-analysis draft (Claude doc "RE5121 Group B: Failure analysis"), with the tight-limit time plot and tip RMS chart as Figures 1 and 2.
+
+---
+
+## 2026-12-20 – Benedict – README, startup.m and runAll.m
+
+- **Found while reviewing the `benedict` branch:** `startup.m` was never committed (the 15 Dec entry relies on it), so a fresh clone could not find the model, the STEP files or params.m. Added it at the top level.
+- **`README.md`** (top level): aim, main result, requirements, quick start, the variables that set the test conditions, how to reproduce every result, folder layout, credits. Written for the lecturer.
+- **`runAll.m`:** runs all 12 tests, then the three campaigns (perfect/normal, encoder/normal, perfect/tight), about 20 min. Each step runs in the base workspace; its output goes to `results/runAll_log.txt`, and a PASS / FAIL / done / ERROR summary is printed at the end. `runAll('tests')` runs the tests only. _First run: result_
+- **`runCampaign.m`:** takes `campaignSensorMode` and `campaignLimit` from runAll when they are set; the lower time-plot title now reads "Model mismatch".
+- **Report:** `docs/report.m`, written in MATLAB publishing markup. Open it as a live script, save as `report.mlx`, hide the code and export to PDF. Its figures and most tables are computed from `results/*.mat` and Charifa's dynamics model, so they always match the saved campaigns; sections 3–6 (Arnold, Charifa), 12 and 13 hold the facts from this notebook with [notes] for the authors to complete.
+- **Clean-up to do:** `model/robot_arm.slxc` is in the repository although `.gitignore` excludes it (it was added before the rule). Remove it from tracking with `git rm --cached model/robot_arm.slxc`.
+
+---
+
 ## Next
 
-- Benedict: write the failure analysis (wrong payload in the model, friction stopping the joints short, torque limit below holding torque); assemble the report, slides and demo; runAll.m.
-- Arnold: "Check friction" test; Jacobian and statics (compare his holding torques with the table above).
-- Charifa: report sections on dynamics and torque limits; fill in the simscapeDynamicsCheck result above.
-- Everyone: fill in the remaining blanks in this notebook (home option A or B, MATLAB reruns, `ver` output, repository URL).
-
+- Benedict: write the failure-analysis section of the report from the entry above; assemble the report, slides and demo; runAll.m. Clear the model workspace's data source that points to my own path for `robot_arm_DataFile.m` (Charifa's 17 Dec note), then re-export `robot_arm_23a.slx`. Update the header comment in params.m, which still says the InitFcn calls it.
+- Arnold: "Check friction" test; Jacobian and statics (compare his holding torques with the campaign 3 table).
+- Charifa: report sections on dynamics and torque limits.
