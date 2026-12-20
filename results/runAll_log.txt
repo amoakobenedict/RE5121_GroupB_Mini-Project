@@ -1,0 +1,301 @@
+runAll, 20-Dec-2026 06:49:33, MATLAB 2024b
+
+===== Forward kinematics against the Simscape model (100 poses): PASS =====
+base frame:     robot_arm/Arm/World/W
+follower frame: robot_arm/Arm/Link2_1_RIGID/Rigid
+Transform/F
+       <strong>ID</strong>           <strong>JointType</strong>               <strong>BlockPath</strong>            <strong>Unit</strong> 
+    <strong>_________</strong>    <strong>________________</strong>    <strong>________________________</strong>    <strong>_____</strong>
+
+    "j1.Rz.q"    "Revolute Joint"    "robot_arm/Arm/Elbow"       "deg"
+    "j2.Rz.q"    "Revolute Joint"    "robot_arm/Arm/Shoulder"    "deg"
+    "j3.Rz.q"    "Revolute Joint"    "robot_arm/Arm/Waist"       "deg"
+
+largest position error:  0.0040 mm
+mean position error:     0.0034 mm
+PASS - fk.m matches Simscape to within 0.1 mm
+
+
+===== Inverse kinematics round trip, station angles: PASS =====
+tested 200 poses, 0 unreachable
+worst round-trip position error: 3.619e-16 m
+station 1: Simscape angles [0 -121.45 62.168] deg (expected [0 -121.45 62.17])
+station 2: Simscape angles [45 -63.278 44.617] deg (expected [45 -63.28 44.62])
+station 3: Simscape angles [-45 -63.278 44.617] deg (expected [-45 -63.28 44.62])
+PASS - ik.m inverts fk.m, and the stations match the agreed joint angles
+
+
+===== Quintic trajectory: waypoints, zero speed, no jumps: PASS =====
+waypoint joint angles, Simscape convention (deg):
+         0 -121.4510   62.1682
+   45.0000  -80.1720   53.3214
+   45.0000  -63.2785   44.6169
+   45.0000  -63.2785   44.6169
+   45.0000  -80.1720   53.3214
+  -45.0000  -80.1720   53.3214
+  -45.0000  -63.2785   44.6169
+  -45.0000  -63.2785   44.6169
+  -45.0000  -80.1720   53.3214
+         0 -121.4510   62.1682
+
+start vs q_home: 0.002 deg
+total cycle time: 11.00 s (expected 11.00 s)
+largest waypoint position error:    1.276e-15 rad
+largest speed at a waypoint:        0.000e+00 rad/s
+largest acceleration at a waypoint: 7.105e-15 rad/s^2
+largest position jump across a boundary: 4.325e-12 rad
+tip error at stations A and B: 6.206e-17 m
+PASS - starts at home, hits every waypoint with zero speed/accel, no jumps
+
+
+===== Trajectory Simulink block against evalTrajectory.m: PASS =====
+checked 51 samples over the 11 s cycle
+worst block-vs-function difference: 0.000e+00
+PASS - trajectory_block.slx matches evalTrajectory.m over the full cycle
+
+
+===== Friction model: shape and Coulomb limit: PASS =====
+torque at zero speed: [0.000e+00 0.000e+00 0.000e+00]
+largest symmetry error: 0.000e+00
+Coulomb part at high speed (should be near +-Fc):
+    0.2000    0.2000
+   -0.3000   -0.3000
+    0.1500    0.1500
+
+PASS - frictionTorque.m behaves as expected
+
+
+===== Friction Simulink block against frictionTorque.m: PASS =====
+checked 51 samples
+worst block-vs-function difference: 0.000e+00
+PASS - friction_block.slx matches frictionTorque.m
+
+
+===== Encoder model: quantisation and speed estimate: PASS =====
+largest quantization error per joint (rad): 7.642e-04 7.665e-04 7.669e-04
+half a count (rad): 7.670e-04
+RMS speed error per joint (rad/s): 0.0545 0.0604 0.0475
+as a % of peak speed: 3.47% 4.58% 3.15%
+PASS - encoderStep.m quantizes within half a count and tracks speed within 5%
+
+
+===== Encoder Simulink block and its on/off switch: PASS =====
+encoderOn=1: worst difference from encoderStep.m: 0.000e+00
+encoderOn=0: worst difference from the true signal: 0.000e+00
+PASS - encoder_block.slx matches encoderStep.m, and the on/off switch works
+
+
+===== Link mass data moved into DH frames: PASS =====
+Link 1  CoM error 8.8e-10 m, inertia error 9.8e-09 kg*m^2  -> PASS
+Link 2  CoM error 2.3e-08 m, inertia error 1.4e-08 kg*m^2  -> PASS
+Link 3  CoM error 1.2e-07 m, inertia error 3.8e-08 kg*m^2  -> PASS
+Link 1  inertia symmetric and positive definite -> PASS
+Link 2  inertia symmetric and positive definite -> PASS
+Link 3  inertia symmetric and positive definite -> PASS
+Link 1  mass and inertia trace unchanged -> PASS
+Link 2  mass and inertia trace unchanged -> PASS
+Link 3  mass and inertia trace unchanged -> PASS
+Payload 0.5 kg  link 3 mass 2.7751 kg, CoM x3 = -0.1921 m -> PASS
+Payload 1.0 kg  link 3 mass 3.2751 kg, CoM x3 = -0.1628 m -> PASS
+
+OVERALL: PASS
+
+
+===== Newton-Euler: hand check, gravity, mass matrix: PASS =====
+Stretched arm: rne [-0.0000 12.9232 2.8038] N*m, by hand [0 12.9232 2.8038] -> PASS
+Reference case, payload 0.0 kg: largest difference 4.0e-06 N*m -> PASS
+Reference case, payload 0.5 kg: largest difference 4.8e-06 N*m -> PASS
+Reference case, payload 1.0 kg: largest difference 5.6e-06 N*m -> PASS
+G(q) vs slope of potential energy, 20 poses: worst 5.0e-09 N*m -> PASS
+M(q): worst asymmetry 4.4e-15, smallest eigenvalue 0.0307 kg*m^2 -> PASS
+Time per rne call: 0.088 ms (for information)
+
+OVERALL: PASS
+
+
+===== Newton-Euler against Lagrange: PASS =====
+A. M(q): largest difference 5.7e-15 kg*m^2 (largest entry 1.013) -> PASS
+B. G(q): largest difference 6.5e-09 N*m   (largest entry 19.212) -> PASS
+C. Full torque, 20 random states: largest difference 6.1e-09 N*m -> PASS
+D. M(q), 200 poses: worst asymmetry 6.0e-15, smallest eigenvalue 0.0188 kg*m^2 -> PASS
+
+OVERALL: PASS
+
+
+===== Newton-Euler against Simscape; torque limits: PASS =====
+
+Payload 0.0 kg
+  planned cycle, rne : peak [  0.539  10.578   2.409] N*m, RMS [ 0.186  8.558  1.434] N*m
+  Simscape run       : peak [  0.543  10.611   2.616] N*m (PID loop, includes its corrections)
+  RMS |Simscape-rne| : [ 0.0001  0.0010  0.0006] N*m = [0.019 0.009 0.024] % of peak -> PASS
+  (PID tracking, for info: max error [0.08 0.45 0.93] deg)
+
+Payload 0.5 kg
+  planned cycle, rne : peak [  0.717  12.710   3.926] N*m, RMS [ 0.251 10.507  2.334] N*m
+  Simscape run       : peak [  0.725  12.765   4.536] N*m (PID loop, includes its corrections)
+  RMS |Simscape-rne| : [ 0.0001  0.0009  0.0006] N*m = [0.019 0.007 0.013] % of peak -> PASS
+  (PID tracking, for info: max error [0.10 0.71 1.60] deg)
+
+Payload 1.0 kg
+  planned cycle, rne : peak [  0.894  14.842   5.444] N*m, RMS [ 0.317 12.465  3.233] N*m
+  Simscape run       : peak [  0.907  14.927   6.566] N*m (PID loop, includes its corrections)
+  RMS |Simscape-rne| : [ 0.0002  0.0013  0.0008] N*m = [0.020 0.008 0.013] % of peak -> PASS
+  (PID tracking, for info: max error [0.13 0.98 2.33] deg)
+
+=== Motor sizing, 1.0 kg payload (rne along the planned cycle) ===
+Joint      Peak (N*m)  RMS (N*m)  Top speed (rad/s)  Normal limit  Tight limit
+Waist          0.894      0.317              1.473           1.1          0.7
+Shoulder      14.842     12.465              0.675          17.9         11.8
+Elbow          5.444      3.233              0.285           6.6          4.3
+
+Paste into params.m, section 7:
+tauMax.normal = [1.1; 17.9; 6.6];   % N*m, 120% of peak (1.0 kg)
+tauMax.tight  = [0.7; 11.8; 4.3];   % N*m, 80% of peak: for the saturation test
+
+OVERALL (step 6, all payloads below 2%): PASS
+Saved results/charifa_dynamics_check.mat and results/charifa_torque_comparison.png
+
+
+===== Campaign: perfect sensors, normal limit (main result): done =====
+
+Campaign perfect_normal: 18 runs, sensor mode 1, normal torque limits [1.1 17.9 6.6] N*m
+Controller model payload: 0.5 kg
+run  1/18  PID  0.0 kg  none friction ... tip RMS  0.71 mm, at A/B 0.08/0.08 mm
+run  2/18  CTC  0.0 kg  none friction ... tip RMS  3.27 mm, at A/B 2.37/2.37 mm
+run  3/18  PID  0.5 kg  none friction ... tip RMS  0.81 mm, at A/B 0.15/0.14 mm
+run  4/18  CTC  0.5 kg  none friction ... tip RMS  0.02 mm, at A/B 0.00/0.00 mm
+run  5/18  PID  1.0 kg  none friction ... tip RMS  0.97 mm, at A/B 0.21/0.21 mm
+run  6/18  CTC  1.0 kg  none friction ... tip RMS  3.22 mm, at A/B 2.33/2.33 mm
+run  7/18  PID  0.0 kg  low  friction ... tip RMS  0.81 mm, at A/B 0.47/0.46 mm
+run  8/18  CTC  0.0 kg  low  friction ... tip RMS  3.63 mm, at A/B 2.31/2.31 mm
+run  9/18  PID  0.5 kg  low  friction ... tip RMS  0.90 mm, at A/B 0.55/0.54 mm
+run 10/18  CTC  0.5 kg  low  friction ... tip RMS  1.53 mm, at A/B 0.48/0.48 mm
+run 11/18  PID  1.0 kg  low  friction ... tip RMS  1.05 mm, at A/B 0.65/0.64 mm
+run 12/18  CTC  1.0 kg  low  friction ... tip RMS  3.54 mm, at A/B 2.47/2.47 mm
+run 13/18  PID  0.0 kg  high friction ... tip RMS  1.40 mm, at A/B 1.53/1.49 mm
+run 14/18  CTC  0.0 kg  high friction ... tip RMS  5.64 mm, at A/B 3.36/3.36 mm
+run 15/18  PID  0.5 kg  high friction ... tip RMS  1.43 mm, at A/B 1.58/1.54 mm
+run 16/18  CTC  0.5 kg  high friction ... tip RMS  4.57 mm, at A/B 2.72/2.72 mm
+run 17/18  PID  1.0 kg  high friction ... tip RMS  1.99 mm, at A/B 1.64/1.60 mm
+run 18/18  CTC  1.0 kg  high friction ... tip RMS  5.71 mm, at A/B 3.78/3.78 mm
+Done in 4.0 min.
+    <strong>Controller</strong>    <strong>Payload_kg</strong>    <strong>Friction</strong>    <strong>TipRMS_mm</strong>    <strong>TipMax_mm</strong>     <strong>TipA_mm</strong>      <strong>TipB_mm</strong> 
+    <strong>__________</strong>    <strong>__________</strong>    <strong>________</strong>    <strong>_________</strong>    <strong>_________</strong>    <strong>_________</strong>    <strong>_________</strong>
+
+      "PID"            0         "none"      0.71035       1.4805      0.080557     0.079055
+      "CTC"            0         "none"       3.2689       5.0306        2.3685       2.3685
+      "PID"          0.5         "none"      0.81052       1.5561       0.14687      0.14296
+      "CTC"          0.5         "none"     0.015273     0.030053     0.0036881    0.0036881
+      "PID"            1         "none"      0.97476       1.8018       0.21395      0.20677
+      "CTC"            1         "none"       3.2163       4.9776        2.3301       2.3301
+      "PID"            0         "low"       0.81086       1.5322       0.46522      0.46198
+      "CTC"            0         "low"        3.6288       5.6615        2.3145       2.3145
+      "PID"          0.5         "low"       0.90027       1.6313       0.54708      0.54213
+      "CTC"          0.5         "low"        1.5347        2.436       0.47738       0.4773
+      "PID"            1         "low"        1.0518       1.8585       0.64599      0.63886
+      "CTC"            1         "low"        3.5354       5.5444        2.4699       2.4699
+      "PID"            0         "high"       1.4005       2.4569        1.5273       1.4919
+      "CTC"            0         "high"       5.6444       8.5719        3.3567       3.3567
+      "PID"          0.5         "high"       1.4343       2.4289        1.5755       1.5379
+      "CTC"          0.5         "high"       4.5679       7.2271        2.7163       2.7163
+      "PID"            1         "high"       1.9949       6.7305        1.6389       1.5975
+      "CTC"            1         "high"       5.7068       10.437        3.7761       3.7761
+
+Saved table and figures to C:\Users\Benedict\Documents\Grad School Documents\Acity\Sem1\Foundations of Robotics\Mini_Project\kinematics\..\results
+
+
+===== Campaign: encoder, normal limit: done =====
+
+Campaign encoder_normal: 18 runs, sensor mode 2, normal torque limits [1.1 17.9 6.6] N*m
+Controller model payload: 0.5 kg
+run  1/18  PID  0.0 kg  none friction ... tip RMS  0.64 mm, at A/B 0.41/0.44 mm
+run  2/18  CTC  0.0 kg  none friction ... tip RMS  3.29 mm, at A/B 2.60/2.60 mm
+run  3/18  PID  0.5 kg  none friction ... tip RMS  0.74 mm, at A/B 0.41/0.39 mm
+run  4/18  CTC  0.5 kg  none friction ... tip RMS  0.36 mm, at A/B 0.40/0.41 mm
+run  5/18  PID  1.0 kg  none friction ... tip RMS  0.94 mm, at A/B 0.37/0.41 mm
+run  6/18  CTC  1.0 kg  none friction ... tip RMS  3.15 mm, at A/B 2.42/2.42 mm
+run  7/18  PID  0.0 kg  low  friction ... tip RMS  0.73 mm, at A/B 0.64/0.64 mm
+run  8/18  CTC  0.0 kg  low  friction ... tip RMS  3.58 mm, at A/B 2.24/2.23 mm
+run  9/18  PID  0.5 kg  low  friction ... tip RMS  0.83 mm, at A/B 0.64/0.64 mm
+run 10/18  CTC  0.5 kg  low  friction ... tip RMS  1.36 mm, at A/B 0.57/0.57 mm
+run 11/18  PID  1.0 kg  low  friction ... tip RMS  1.02 mm, at A/B 0.70/0.68 mm
+run 12/18  CTC  1.0 kg  low  friction ... tip RMS  3.48 mm, at A/B 2.51/2.50 mm
+run 13/18  PID  0.0 kg  high friction ... tip RMS  1.34 mm, at A/B 1.70/1.64 mm
+run 14/18  CTC  0.0 kg  high friction ... tip RMS  5.66 mm, at A/B 3.22/3.22 mm
+run 15/18  PID  0.5 kg  high friction ... tip RMS  1.40 mm, at A/B 1.69/1.64 mm
+run 16/18  CTC  0.5 kg  high friction ... tip RMS  4.46 mm, at A/B 2.60/2.60 mm
+run 17/18  PID  1.0 kg  high friction ... tip RMS  2.37 mm, at A/B 1.71/1.66 mm
+run 18/18  CTC  1.0 kg  high friction ... tip RMS  5.78 mm, at A/B 3.72/3.73 mm
+Done in 5.0 min.
+    <strong>Controller</strong>    <strong>Payload_kg</strong>    <strong>Friction</strong>    <strong>TipRMS_mm</strong>    <strong>TipMax_mm</strong>    <strong>TipA_mm</strong>    <strong>TipB_mm</strong>
+    <strong>__________</strong>    <strong>__________</strong>    <strong>________</strong>    <strong>_________</strong>    <strong>_________</strong>    <strong>_______</strong>    <strong>_______</strong>
+
+      "PID"            0         "none"      0.64041      1.3388      0.41228    0.44449
+      "CTC"            0         "none"       3.2877      5.2398       2.5982     2.6034
+      "PID"          0.5         "none"      0.74369      1.4312      0.40607    0.39189
+      "CTC"          0.5         "none"      0.35574      0.5589      0.39824    0.40644
+      "PID"            1         "none"      0.94032      1.7308       0.3653    0.40794
+      "CTC"            1         "none"       3.1466      5.3339       2.4219     2.4221
+      "PID"            0         "low"       0.72678      1.4076      0.64259    0.64136
+      "CTC"            0         "low"        3.5794      5.7033       2.2436     2.2297
+      "PID"          0.5         "low"       0.82725      1.5181      0.63908    0.64316
+      "CTC"          0.5         "low"        1.3571      2.4485      0.56987     0.5703
+      "PID"            1         "low"        1.0177      1.7708      0.70333    0.68117
+      "CTC"            1         "low"        3.4814       5.628       2.5071     2.5046
+      "PID"            0         "high"       1.3431      2.3002       1.6953     1.6363
+      "CTC"            0         "high"       5.6645      8.5835       3.2155     3.2196
+      "PID"          0.5         "high"       1.4037      2.3021        1.686     1.6424
+      "CTC"          0.5         "high"       4.4557      7.1848       2.6026     2.5971
+      "PID"            1         "high"       2.3664      9.4683       1.7139     1.6596
+      "CTC"            1         "high"       5.7756      12.204       3.7199     3.7257
+
+Saved table and figures to C:\Users\Benedict\Documents\Grad School Documents\Acity\Sem1\Foundations of Robotics\Mini_Project\kinematics\..\results
+
+
+===== Campaign: perfect sensors, tight limit: done =====
+
+Campaign perfect_tight: 18 runs, sensor mode 1, tight torque limits [0.7 11.8 4.3] N*m
+Controller model payload: 0.5 kg
+run  1/18  PID  0.0 kg  none friction ... tip RMS  0.71 mm, at A/B 0.08/0.08 mm
+run  2/18  CTC  0.0 kg  none friction ... tip RMS  3.27 mm, at A/B 2.37/2.37 mm
+run  3/18  PID  0.5 kg  none friction ... tip RMS 103.27 mm, at A/B 215.24/214.98 mm
+run  4/18  CTC  0.5 kg  none friction ... tip RMS 254.25 mm, at A/B 239.78/200.25 mm
+run  5/18  PID  1.0 kg  none friction ... tip RMS 296.12 mm, at A/B 31.17/347.79 mm
+run  6/18  CTC  1.0 kg  none friction ... tip RMS 350.17 mm, at A/B 26.22/246.21 mm
+run  7/18  PID  0.0 kg  low  friction ... tip RMS  0.81 mm, at A/B 0.47/0.46 mm
+run  8/18  CTC  0.0 kg  low  friction ... tip RMS  3.63 mm, at A/B 2.31/2.31 mm
+run  9/18  PID  0.5 kg  low  friction ... tip RMS 129.46 mm, at A/B 1.99/0.39 mm
+run 10/18  CTC  0.5 kg  low  friction ... tip RMS 241.17 mm, at A/B 0.47/217.17 mm
+run 11/18  PID  1.0 kg  low  friction ... tip RMS 280.36 mm, at A/B 258.18/212.99 mm
+run 12/18  CTC  1.0 kg  low  friction ... tip RMS 329.98 mm, at A/B 397.93/299.47 mm
+run 13/18  PID  0.0 kg  high friction ... tip RMS 121.39 mm, at A/B 1.53/1.48 mm
+run 14/18  CTC  0.0 kg  high friction ... tip RMS 101.34 mm, at A/B 3.36/3.02 mm
+run 15/18  PID  0.5 kg  high friction ... tip RMS 135.34 mm, at A/B 1.81/0.96 mm
+run 16/18  CTC  0.5 kg  high friction ... tip RMS 116.36 mm, at A/B 2.72/52.48 mm
+run 17/18  PID  1.0 kg  high friction ... tip RMS 161.73 mm, at A/B 14.20/60.65 mm
+run 18/18  CTC  1.0 kg  high friction ... tip RMS 259.92 mm, at A/B 5.47/299.56 mm
+Done in 3.8 min.
+    <strong>Controller</strong>    <strong>Payload_kg</strong>    <strong>Friction</strong>    <strong>TipRMS_mm</strong>    <strong>TipMax_mm</strong>    <strong>TipA_mm</strong>     <strong>TipB_mm</strong> 
+    <strong>__________</strong>    <strong>__________</strong>    <strong>________</strong>    <strong>_________</strong>    <strong>_________</strong>    <strong>________</strong>    <strong>________</strong>
+
+      "PID"            0         "none"      0.71035      1.4805      0.080557    0.079055
+      "CTC"            0         "none"       3.2689      5.0306        2.3685      2.3685
+      "PID"          0.5         "none"       103.27      255.07        215.24      214.98
+      "CTC"          0.5         "none"       254.25       594.3        239.78      200.25
+      "PID"            1         "none"       296.12      592.19        31.168      347.79
+      "CTC"            1         "none"       350.17      670.94        26.222      246.21
+      "PID"            0         "low"       0.81086      1.5322       0.46522     0.46198
+      "CTC"            0         "low"        3.6288      5.6615        2.3145      2.3145
+      "PID"          0.5         "low"        129.46      345.28        1.9898     0.38679
+      "CTC"          0.5         "low"        241.17      583.27        0.4743      217.17
+      "PID"            1         "low"        280.36      492.88        258.18      212.99
+      "CTC"            1         "low"        329.98      657.17        397.93      299.47
+      "PID"            0         "high"       121.39      337.33        1.5273      1.4789
+      "CTC"            0         "high"       101.34      294.87        3.3567      3.0159
+      "PID"          0.5         "high"       135.34      372.79        1.8146     0.96256
+      "CTC"          0.5         "high"       116.36      332.62        2.7163      52.479
+      "PID"            1         "high"       161.73      406.45        14.202      60.651
+      "CTC"            1         "high"       259.92       637.4        5.4682      299.56
+
+Saved table and figures to C:\Users\Benedict\Documents\Grad School Documents\Acity\Sem1\Foundations of Robotics\Mini_Project\kinematics\..\results
+

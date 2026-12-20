@@ -15,7 +15,11 @@ function tauF = frictionTorque(qd, b, Fc, vs)
 %   just sets how wide that smoothed step is; qd well past +-vs gives
 %   close to +-Fc, same as plain Coulomb friction would.
 %
-%   This torque gets added at the joint, after the motor torque limit -
+%   SIGN: tauF is the RESISTING torque (same sign as the speed). In the
+%   control loop it is SUBTRACTED: the Sum block before the Arm has signs
+%   "+-" (tau_lim - tauF). Adding it would push the joints along.
+%
+%   This torque acts at the joint, after the motor torque limit -
 %   friction is part of the arm, not something the motor has to fight
 %   through its own saturation.
 
