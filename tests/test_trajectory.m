@@ -2,7 +2,7 @@
 %
 % The trajectory is in SIMSCAPE joint angles (what the controllers use).
 
-clear; clc;
+% clear; clc;
 params
 
 traj = buildTrajectory();

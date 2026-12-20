@@ -19,7 +19,7 @@
 
 setup_sim
 sensor.mode = 1;          % 1 = perfect sensors (main campaign); 2 = repeat with the encoder
-limitName   = 'tight';   % 'normal' or 'tight' torque limit (tauMax in params.m section 7)
+limitName   = 'normal';   % 'normal' or 'tight' torque limit (tauMax in params.m section 7)
 tSettle     = 2.0;        % s, hold at home before the cycle
 traj        = withSettle(traj, tSettle);
 
