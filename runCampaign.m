@@ -20,6 +20,10 @@
 setup_sim
 sensor.mode = 1;          % 1 = perfect sensors (main campaign); 2 = repeat with the encoder
 limitName   = 'normal';   % 'normal' or 'tight' torque limit (tauMax in params.m section 7)
+% runAll.m sets these two to run all three campaigns; they override the lines above once
+if exist('campaignSensorMode', 'var'), sensor.mode = campaignSensorMode; end
+if exist('campaignLimit', 'var'),      limitName   = campaignLimit;      end
+clear campaignSensorMode campaignLimit
 tSettle     = 2.0;        % s, hold at home before the cycle
 traj        = withSettle(traj, tSettle);
 
@@ -128,7 +132,7 @@ end
 
 % 3: tip error over the cycle, best case (0.5 kg, no friction) vs worst (1.0 kg, high)
 cases = {0.5, 'none', 'Model correct: 0.5 kg, no friction'; ...
-         1.0, 'high', 'Model wrong: 1.0 kg, high friction'};
+         1.0, 'high', 'Model mismatch: 1.0 kg, high friction'};
 fig = figure('Name', 'Tip error over the cycle', 'Position', [100 100 900 560]);
 tl = tiledlayout(fig, 2, 1, 'TileSpacing', 'compact');
 for s = 1:size(cases, 1)
