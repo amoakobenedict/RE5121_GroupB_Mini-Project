@@ -694,8 +694,24 @@ Checked the joint errors in `results/campaign_perfect_tight.mat` (runs 3 and 4: 
 
 ---
 
+## 2026-12-20 – Arnold – Jacobian and statics (Day 3 afternoon)
+
+- **Wrote:** `kinematics/jacobian.m` - 3x3 geometric Jacobian (tip linear velocity), walking the same DH chain as fk.m, so it can't disagree with it.
+- **Check:** `tests/test_jacobian.m`. Against finite differences of fk.m, both in DH angles directly (worst error 1e-10) and in Simscape angles through sim2dh (worst error 1e-10). The second one matters: J w.r.t. q_dh is not J w.r.t. q_sim, since dhSign flips the derivative too (same point as the "speeds and accelerations convert with the sign only" note on the trajectory) - so `J_sim = J_dh*diag(dhSign)`.
+- **Singularities:** det(J) along the whole planned cycle. Closest the arm gets to elbow-straight is 68.9 deg, closest the tip gets to the waist axis is 350 mm - nowhere near either singularity, which just confirms the Day 1 station choice was already a good one.
+- **Statics:** tau = J'*F for the payload's weight alone at Home, Above A and Station A. F = [0;0;m*g], not -m*g (G(q) = dP/dq with P = m*g*p_z) - caught myself on the first run, where it came out exactly backwards in sign.
+- **Cross-check with Charifa's dynamics:** the payload-only torque from the Jacobian matches rne's own 0 -> 1.0 kg torque change to 6e-6 N*m at every pose, and rne itself reproduces her holding-torque table (elbow at Home 2.41/3.93/5.44, shoulder at Above A 8.82/10.82/12.82, shoulder at A 10.08/12.09/14.09 N*m, 0/0.5/1.0 kg) - two independent derivations (Jacobian-transpose statics, Newton-Euler) agreeing is a good sign neither has a hidden mistake.
+- **Result:** PASS on all four checks.
+
+---
+
+## 2026-12-20 – Arnold – Check friction (Day 3 morning)
+
+- **Wrote:** `tests/test_friction_simscape.m` - spins the waist joint at a constant 0.5 rad/s in the real `robot_arm.slx` (shoulder and elbow held at home), by handing the model a one-segment trajectory that's just a ramp (a quintic with only a0 and a1 set, rest zero). The waist carries no gravity load at any angle and M(1,1) doesn't depend on q1, so at a truly constant speed the only torque left in its equation is friction - nothing to subtract out by hand to get the comparison number.
+- Compares the logged `tau_f` against `frictionTorque.m` at the measured steady speed (from a linear fit to the logged `q`); pass is within 5%, matching the task doc.
+- **Ran it** (on a machine with Simscape): waist speed set 0.5000 rad/s, measured 0.5000 rad/s; friction torque measured 0.1797 N·m against 0.1797 N·m expected - 0.00% error. PASS.
+
 ## Next
 
 - Benedict: write the failure-analysis section of the report from the entry above; assemble the report, slides and demo; runAll.m. Clear the model workspace's data source that points to my own path for `robot_arm_DataFile.m` (Charifa's 17 Dec note), then re-export `robot_arm_23a.slx`. Update the header comment in params.m, which still says the InitFcn calls it.
-- Arnold: "Check friction" test; Jacobian and statics (compare his holding torques with the campaign 3 table).
 - Charifa: report sections on dynamics and torque limits.
