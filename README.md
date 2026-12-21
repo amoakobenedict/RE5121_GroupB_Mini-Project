@@ -35,6 +35,7 @@ Full tables: `results/campaign_*.csv`.
 | `docs/report.mlx`, `docs/report.m` | The report as a live script, and its plain-text source; every figure and most tables are computed from `results/` |
 | `docs/notebook.md` | Engineering notebook: every decision, test and fix, by date and author |
 | `docs/project_overview.md` | One-page summary of the project |
+| `robot_arm.mp4` | Recording of one pick-and-place cycle in Mechanics Explorer (PID, 0.5 kg, 13 s) |
 
 ## Requirements
 
@@ -46,7 +47,7 @@ Full tables: `results/campaign_*.csv`.
 1. Clone the repository and open MATLAB in its top folder.
 2. Type `startup` to add every project folder to the path (MATLAB does this by itself if it starts in this folder).
 3. Type `setup_sim`. **Run it before every simulation**: it loads `params/params.m`, builds the trajectory and loads the dynamics model.
-4. Open `model/robot_arm.slx` and press Run to see one cycle with PID. The arm moves in Mechanics Explorer.
+4. Open `model/robot_arm.slx` and press Run to see one cycle with PID. The arm moves in Mechanics Explorer, as in `robot_arm.mp4`.
 
 To choose the test conditions, set these after `setup_sim` and before running:
 
@@ -67,7 +68,7 @@ runAll            % all tests, then the three campaigns (about 20 min)
 runAll('tests')   % the tests only (a few minutes)
 ```
 
-`runAll` prints PASS, FAIL or done for each step and saves the full output to `results/runAll_log.txt`. The campaigns rewrite the tables and figures in `results/`. In the last full run (20 December 2026, MATLAB R2024b) every test passed; `test_jacobian` and `test_friction_simscape` were added afterwards and pass on their own.
+`runAll` prints PASS, FAIL or done for each step and saves the full output to `results/runAll_log.txt`. The campaigns rewrite the tables and figures in `results/`. In the last full run (20 December 2026, MATLAB R2024b) every test passed; `test_jacobian` and `test_friction_simscape` were added to `runAll` afterwards and pass on their own.
 
 | Step | What it checks | Owner |
 | --- | --- | --- |
@@ -95,7 +96,7 @@ runAll('tests')   % the tests only (a few minutes)
 | `tests/` | Every test above, plus `cycle_test.m` and `step_test.m` used for tuning |
 | `results/` | Campaign tables (`.csv`, `.mat`) and figures (`.png`) |
 | `docs/` | The report (PDF, live script and source), the engineering notebook and the project overview |
-| top level | `startup.m`, `setup_sim.m`, `runCampaign.m`, `runAll.m` |
+| top level | `startup.m`, `setup_sim.m`, `runCampaign.m`, `runAll.m`, and the demo recording `robot_arm.mp4` |
 
 ## How the simulation is built
 
@@ -113,4 +114,4 @@ Trajectory → Controller (PID or CTC, 1 kHz) → torque limit → minus joint f
 
 ## Credits
 
-The arm's CAD, `robot_arm.xml` and `robot_arm_DataFile.m` come from [abdelhalimbmd1-cpu/3dof-robot-arm-ctc](https://github.com/abdelhalimbmd1-cpu/3dof-robot-arm-ctc) (MIT licence). All other code was written by Group B.
+The arm's CAD, `robot_arm.xml` and `robot_arm_DataFile.m` come from [abdelhalimbmd1-cpu/3dof-robot-arm-ctc](https://github.com/abdelhalimbmd1-cpu/3dof-robot-arm-ctc) (MIT licence). All other code was written by Group B, with the help of an AI assistant as declared in the report (Section 13).
