@@ -150,23 +150,46 @@ frictionLevels = table(["Waist"; "Shoulder"; "Elbow"], round(FcLow, 3), round(bL
 % [Arnold: add the result of the "Check friction" test.]
 
 %% 5. Dynamics and the check against Simscape
-% [Charifa: write this section around the facts below.]
+% Computed-torque control needs, at every millisecond, the torque each joint
+% must produce for a given position, speed and acceleration. This is the
+% inverse dynamics of the arm.
 %
-% The dynamics use the recursive Newton-Euler method (|rne.m|): an outward
-% pass for link velocities and accelerations, with gravity included as an
-% upward base acceleration, then an inward pass for forces and torques. Link
-% masses, centres of mass and inertias are moved from the CAD frames into
-% the DH frames (|linkParamsDH.m|), and the payload is added to link 3 as a
-% point mass. The model gives
+% *Link data in DH frames.* The CAD data file gives each link's mass
+% (base joint 1.638 kg, link 1 3.256 kg, link 2 2.275 kg), centre of mass
+% and inertia, each in its own CAD frame. |linkParamsDH.m| moves them into
+% the DH frames of Section 3: the centre of mass is rotated and shifted, and
+% the inertia is rotated as $I_{DH} = R\,I_{CAD}\,R^T$. The payload is added
+% to link 3 as a point mass at the gripper, 0.360 m from the elbow axis,
+% with the parallel-axis theorem.
+%
+% *Recursive Newton-Euler* (|rne.m|, Unit 4 of the lectures). The torques
+% are computed in two passes along the chain:
+%
+% * *Outward pass, base to gripper:* the angular velocity and acceleration of each link, then the linear acceleration of each frame and centre of mass. Gravity is included by giving the base an upward acceleration $g = 9.80665$ m/s^2, so no separate gravity term is needed.
+% * *Inward pass, gripper to base:* Newton ($F = m\,a_c$) and Euler ($N = I\dot{\omega} + \omega \times I\omega$) for each link, then the force and moment it passes to the link below. Each joint torque is the moment about that joint's axis.
+%
+% |rne| takes Simscape joint angles and returns Simscape joint torques, so
+% the control loop needs no angle conversion. Friction is left out on
+% purpose: the computed-torque controller must not know about it. One call
+% takes about 0.09 ms, well inside the 1 ms control period. The same model
+% gives the three terms of the equation of motion (|dynamicsTerms.m|):
 %
 % $$\tau = M(q)\ddot{q} + C(q,\dot{q})\dot{q} + G(q)$$
 %
 % with $G(q) = \mathrm{rne}(q,0,0)$, $C(q,\dot q)\dot q = \mathrm{rne}(q,\dot q,0) - G(q)$
 % and column $k$ of $M(q)$ equal to $\mathrm{rne}(q,0,e_k) - G(q)$.
 %
-% * *Lagrange cross-check* (|lagrangeCheck|): mass matrix within 1.2e-8 kg m^2, gravity within 6.5e-9 N m.
-% * *Sanity checks:* $M(q)$ symmetric and positive definite at 200 poses.
-% * *Against Simscape* (|simscapeDynamicsCheck|): along the full cycle the torques agree to within 0.024 percent of peak for every payload, about 100 times inside the 2 percent target (table below, Figure 2).
+% *How the model was checked.* Four independent checks, from simple to complete:
+%
+% * *Hand check* (|test_rne|): arm stretched horizontally at rest, 1.0 kg payload. Newton-Euler gives 12.923 N m at the shoulder and 2.804 N m at the elbow, exactly weight times lever arm worked out by hand.
+% * *Lagrange cross-check* (|lagrangeCheck|): $M(q)$ is rebuilt from the kinetic energy and $G(q)$ from the potential energy, using only the DH chain. Largest differences: $M$ 5.7e-15 kg m^2, $G$ 6.5e-9 N m, full torque at 20 random states 6.1e-9 N m. A first version failed (1.5e-3 N m) because it differentiated a numerical Jacobian twice; the exact geometric Jacobian fixed it.
+% * *Physical sanity checks:* $M(q)$ is symmetric and positive definite at 200 random poses (smallest eigenvalue 0.019 kg m^2), and $G(q)$ equals the slope of the potential energy to within 5e-9 N m.
+% * *Against Simscape* (|simscapeDynamicsCheck|): the Simscape arm is run over the full cycle with friction off, logging the torque it receives and its motion; |rne| is then evaluated on that same motion. The two agree to within 0.024 percent of peak torque for every payload, about 100 times inside the 2 percent target (table below, Figure 2). The group model file is never modified by this test.
+%
+% Benedict also compared $M(q)$ and $G(q)$ with a calculation built directly
+% from the CAD joint frames at 16 poses (largest differences 1.1e-5 kg m^2
+% and 5e-6 N m), which rules out a frame error that tests of the code
+% against itself could not catch.
 
 pct = reshape([D.res.pct], 3, []).';
 dynamicsCheck = table([D.res.payload]', round(pct, 3), ...
@@ -181,10 +204,28 @@ image(imread(fullfile(resDir, 'charifa_torque_comparison.png')));  axis image of
 % cycle, 1.0 kg payload: the curves overlap.
 
 %% 6. Motor torque limits
-% [Charifa: write this section.] The limits are set from the torque the
-% planned 1.0 kg cycle needs (no friction): *normal* at 120 percent of peak
-% (rounded up) and *tight* at 80 percent of peak (rounded down), for the
-% saturation test.
+% A motor limit should come from what the task needs. |simscapeDynamicsCheck|
+% evaluates |rne| along the *planned* cycle, without friction, for each
+% payload. This gives the torque the motors must deliver to follow the path,
+% independent of how the controllers are tuned. The peak torque of each
+% joint (N m, waist / shoulder / elbow) is:
+%
+% * 0 kg: 0.539 / 10.578 / 2.409
+% * 0.5 kg: 0.717 / 12.710 / 3.926
+% * 1.0 kg: 0.894 / 14.842 / 5.444
+%
+% The limits are sized on the heaviest case, 1.0 kg:
+%
+% * *Normal limit* = 120 percent of peak, rounded up to 0.1 N m: [1.1, 17.9, 6.6] N m. The 20 percent margin leaves room for the feedback corrections of the controller and for model error. With the PID loop in Simscape the elbow already needed 6.57 N m, against 5.44 N m planned.
+% * *Tight limit* = 80 percent of peak, rounded down: [0.7, 11.8, 4.3] N m. It is deliberately below what the cycle needs, so the controllers must saturate; it is used for the saturation test (Section 10.3).
+%
+% *What the numbers show.* The shoulder needs by far the most torque, because
+% it holds both links and the payload against gravity. Its RMS torque is
+% 84 percent of its peak: the load is an almost constant gravity load, so a
+% real shoulder motor must be sized on its continuous torque, not only its
+% peak. The waist needs less than 1 N m because its axis is vertical: it
+% only accelerates the arm and never carries weight. Each extra 0.5 kg of
+% payload adds about 2.1 N m at the shoulder and 1.5 N m at the elbow.
 
 motorLimits = table(["Waist"; "Shoulder"; "Elbow"], round(D.peak(:), 3), round(D.rmsT(:), 3), ...
     round(D.topSpeed(:), 3), D.limNormal(:), D.limTight(:), ...
@@ -465,7 +506,7 @@ risks = table( ...
 %
 % * *Benedict Kweku Amoako:* [control loop, PID and CTC, test campaign, failure analysis, integration, report assembly]
 % * *Arnold Kimkpe:* [frames, kinematics, trajectory, friction and encoder models]
-% * *Charifa Bance:* [Newton-Euler and Lagrange dynamics, Simscape check, motor torque limits]
+% * *Charifa Bance:* arm dynamics and motor sizing (Sections 5 and 6). I moved the CAD link data into the DH frames (|linkParamsDH.m|), wrote the recursive Newton-Euler model and its helpers (|rne.m|, |rneCore.m|, |robotModel.m|, |dynamicsTerms.m|) used by the computed-torque controller, and wrote the tests that check it by hand, against Lagrange and against the Simscape arm (|test_linkParamsDH|, |test_rne|, |lagrangeCheck|, |simscapeDynamicsCheck|). I found and fixed the numerical-Jacobian error in the Lagrange check, computed the peak and RMS torques of the cycle and set the normal and tight motor limits used in the campaign. I ran my tests on the lab PC in MATLAB R2023a and recorded the work in the engineering notebook (16 and 17 December).
 %
 % *Use of AI tools.* [State how AI tools were used, as the course requires.]
 
