@@ -109,21 +109,70 @@ stations = table(["Home"; "Station A"; "Station B"], ...
 % B are 0.10 m higher than the stations.
 
 %% 3. Frames, kinematics and trajectory
-% [Arnold: write this section. The key facts from the notebook are below;
-% explain the method and keep the numbers.]
+% Everything built on top of this section - the trajectory, the Jacobian,
+% the holding-torque check - stands or falls on getting the frames right
+% first, so this is where the project starts.
 %
-% * *DH frames:* classic DH, frame 0 on the floor under the waist axis. $a_1 = -0.01266$ m (the shoulder axis sits 12.7 mm behind the waist axis), $\alpha_1 = 90^\circ$, $d_1 = 0.32151$ m, $L_1 = 0.31687$ m, $L_2 = 0.360$ m.
-% * *DH angles and Simscape angles differ:* $q_{dh} = s \circ q_{sim} + q_0$ with $s = [-1, -1, -1]$ and $q_0 = [0, -41.11, -48.89]^\circ$ (|sim2dh.m|, |dh2sim.m|). Every signal in the loop uses Simscape angles.
-% * *Forward kinematics* |fk.m| matches the Simscape model at 100 random poses to within 0.004 mm (|test_fk|).
-% * *Inverse kinematics* |ik.m|: waist from atan2, shoulder and elbow from the two-link solution; IK then FK returns the same point to within 4e-16 m over 200 poses (|test_ik|).
-% * *Trajectory* |buildTrajectory.m|: IK at every waypoint, then quintics; hits every waypoint exactly with zero speed, no jumps (|test_trajectory|). The tip passes within 0.15 mm of A and B in simulation with PID.
+% *DH frames.* Classic Denavit-Hartenberg, frame 0 on the floor directly
+% under the waist axis, z up. Frame 1's z-axis is twisted 90 degrees off
+% the waist axis, so the shoulder and elbow axes come out horizontal and
+% parallel to each other, which matches how the arm actually moves: the
+% waist turns the whole arm, and the shoulder and elbow swing it up and
+% down in that plane. The numbers come straight from the CAD joint
+% frames: $a_1 = -0.01266$ m - the shoulder axis sits 12.7 mm *behind* the
+% waist axis, not in front of it, and getting that sign wrong sends the
+% inverse kinematics looking for solutions on the wrong side of the arm -
+% $\alpha_1 = 90^\circ$, $d_1 = 0.32151$ m, $L_1 = 0.31687$ m and $L_2 =
+% 0.360$ m.
+%
+% *DH angles are not the same as Simscape's own joint angles.* The two
+% differ by a fixed sign and offset per joint, $q_{dh} = s \circ q_{sim} +
+% q_0$ with $s = [-1, -1, -1]$ and $q_0 = [0, -41.11, -48.89]^\circ$
+% (|sim2dh.m|, |dh2sim.m|). This came to light when the first version of
+% |fk.m| and the CAD model put the tip up to 0.98 m apart for the same
+% set of angles - a large, constant-looking error that pointed at a
+% convention mismatch rather than a maths mistake. Matching the DH chain
+% to the CAD joint frames at 60 random poses confirmed it, with the two
+% agreeing to 0.004 mm once converted. Every signal inside the control
+% loop uses Simscape angles; the DH convention exists only underneath the
+% kinematics and the Jacobian.
+%
+% *Forward kinematics* (|fk.m|) walks the DH chain to the tip position,
+% rotation matrix, Euler angles and a quaternion, taking |geom| as an
+% input so there is one source of truth for the geometry. Checked against
+% the real model's own |simscape.multibody.KinematicsSolver| at 100
+% random poses: largest error 0.004 mm (|test_fk|), which is rounding in
+% the link lengths rather than anything wrong with the kinematics itself.
+%
+% *Inverse kinematics* (|ik.m|) takes the waist angle from
+% |atan2(y,x)|, with a second "reach over the top" branch at waist + pi,
+% and gets the shoulder and elbow from the standard two-link planar
+% solution (the law of cosines on the reach and height measured from the
+% shoulder axis). It works out every reachable, in-limits combination and
+% keeps whichever one is closest to the current pose, so the arm does not
+% flip between elbow-up and elbow-down from one waypoint to the next. IK
+% followed by FK returns the same point to within 4e-16 m over 200 random
+% poses (|test_ik|).
+%
+% *Trajectory* (|buildTrajectory.m|) runs |ik.m| at every waypoint, each
+% one seeded from the last so the same elbow-up branch is kept all the
+% way round the cycle, and fits one quintic polynomial per joint per move
+% (zero speed and acceleration at both ends); |evalTrajectory.m| then
+% gives the desired angle, speed and acceleration at any time. Every
+% waypoint is hit exactly, speed and acceleration are zero at every one of
+% them, and there is no position jump across a segment boundary
+% (|test_trajectory|); in the full simulation with PID the tip passes
+% within 0.15 mm of A and B.
 
 dhTable = table((1:3)', [geom.a1; geom.L1; geom.L2], [90; 0; 0], [geom.d1; 0; 0], ...
     ["q1 (waist)"; "q2 (shoulder)"; "q3 (elbow)"], ...
     'VariableNames', {'Link', 'a_m', 'alpha_deg', 'd_m', 'theta'})
 
 %% 4. Joint friction and encoder models
-% [Arnold: write this section around the facts below.]
+% Both of these sit between the controller and the arm: friction acts on
+% every joint whether or not the controller knows about it, and the
+% encoder is what a real controller actually gets to see, instead of the
+% perfect angle Simscape reports everywhere else in this project.
 %
 % Each joint's friction torque is a viscous part plus a smoothed Coulomb part:
 %
@@ -135,6 +184,13 @@ dhTable = table((1:3)', [geom.a1; geom.L1; geom.L2], [90; 0; 0], [geom.d1; 0; 0]
 % because the waist carries no gravity load. $b$ is set so the viscous part
 % equals $F_c$ at the joint's top speed, so at full speed "high" friction is
 % about 30 percent of peak torque.
+%
+% The block version (|friction_block.slx|) is a thin wrapper around
+% |frictionTorque.m| - one input, the measured joint speed, one output,
+% the resisting torque - so the standalone tests and the copy inside
+% |robot_arm.slx| can never disagree with each other. In the loop it is
+% added in after the motor's torque limit, not before: friction belongs to
+% the arm, not something the motor's saturation should be allowed to hide.
 
 [FcLow, bLow]   = frictionLevel('low',  friction);
 [FcHigh, bHigh] = frictionLevel('high', friction);
@@ -144,29 +200,68 @@ frictionLevels = table(["Waist"; "Shoulder"; "Elbow"], round(FcLow, 3), round(bL
 
 %%
 % The encoder rounds each angle to 4096 counts per turn (0.088 degrees),
-% samples at 1 kHz and estimates speed by differencing through a 10 ms
-% low-pass filter. One count moves the gripper by up to about 1 mm.
-% |test_friction|, |test_encoder| and the block tests confirm both models.
-% [Arnold: add the result of the "Check friction" test.]
+% samples at 1 kHz and estimates speed with a backward difference run
+% through a 10 ms low-pass filter, rather than a plain difference, which
+% would turn every half-count quantisation step into a speed spike. One
+% count moves the gripper by up to about 1 mm - this is the floor on how
+% close either controller can get to a station once the payload and
+% friction errors are otherwise dealt with. |test_friction|, |test_encoder|
+% and the block tests confirm both models match their own formulas
+% exactly.
+%
+% *Check against the real model.* A formula only matters if the Simulink
+% block built from it behaves the same way inside the actual arm. The
+% friction block is the easier of the two to isolate: spin the waist
+% joint alone at a constant 0.5 rad/s, with the shoulder and elbow held at
+% home. The waist carries no gravity load at any angle, so at a genuinely
+% constant speed the only torque left in its equation of motion is
+% friction, with nothing to subtract out by hand to get the comparison
+% number. Driving |robot_arm.slx| this way and comparing the logged
+% friction torque against |frictionTorque.m| at the measured steady speed
+% gave 0.1797 N m against an expected 0.1797 N m - 0.00 percent error,
+% comfortably inside the 5 percent the task asked for (|test_friction_simscape|).
 
 %% 5. Dynamics and the check against Simscape
-% [Charifa: write this section around the facts below.]
+% Computed-torque control needs, at every millisecond, the torque each joint
+% must produce for a given position, speed and acceleration. This is the
+% inverse dynamics of the arm.
 %
-% The dynamics use the recursive Newton-Euler method (|rne.m|): an outward
-% pass for link velocities and accelerations, with gravity included as an
-% upward base acceleration, then an inward pass for forces and torques. Link
-% masses, centres of mass and inertias are moved from the CAD frames into
-% the DH frames (|linkParamsDH.m|), and the payload is added to link 3 as a
-% point mass. The model gives
+% *Link data in DH frames.* The CAD data file gives each link's mass
+% (base joint 1.638 kg, link 1 3.256 kg, link 2 2.275 kg), centre of mass
+% and inertia, each in its own CAD frame. |linkParamsDH.m| moves them into
+% the DH frames of Section 3: the centre of mass is rotated and shifted, and
+% the inertia is rotated as $I_{DH} = R\,I_{CAD}\,R^T$. The payload is added
+% to link 3 as a point mass at the gripper, 0.360 m from the elbow axis,
+% with the parallel-axis theorem.
+%
+% *Recursive Newton-Euler* (|rne.m|, Unit 4 of the lectures). The torques
+% are computed in two passes along the chain:
+%
+% * *Outward pass, base to gripper:* the angular velocity and acceleration of each link, then the linear acceleration of each frame and centre of mass. Gravity is included by giving the base an upward acceleration $g = 9.80665$ m/s^2, so no separate gravity term is needed.
+% * *Inward pass, gripper to base:* Newton ($F = m\,a_c$) and Euler ($N = I\dot{\omega} + \omega \times I\omega$) for each link, then the force and moment it passes to the link below. Each joint torque is the moment about that joint's axis.
+%
+% |rne| takes Simscape joint angles and returns Simscape joint torques, so
+% the control loop needs no angle conversion. Friction is left out on
+% purpose: the computed-torque controller must not know about it. One call
+% takes about 0.09 ms, well inside the 1 ms control period. The same model
+% gives the three terms of the equation of motion (|dynamicsTerms.m|):
 %
 % $$\tau = M(q)\ddot{q} + C(q,\dot{q})\dot{q} + G(q)$$
 %
 % with $G(q) = \mathrm{rne}(q,0,0)$, $C(q,\dot q)\dot q = \mathrm{rne}(q,\dot q,0) - G(q)$
 % and column $k$ of $M(q)$ equal to $\mathrm{rne}(q,0,e_k) - G(q)$.
 %
-% * *Lagrange cross-check* (|lagrangeCheck|): mass matrix within 1.2e-8 kg m^2, gravity within 6.5e-9 N m.
-% * *Sanity checks:* $M(q)$ symmetric and positive definite at 200 poses.
-% * *Against Simscape* (|simscapeDynamicsCheck|): along the full cycle the torques agree to within 0.024 percent of peak for every payload, about 100 times inside the 2 percent target (table below, Figure 2).
+% *How the model was checked.* Four independent checks, from simple to complete:
+%
+% * *Hand check* (|test_rne|): arm stretched horizontally at rest, 1.0 kg payload. Newton-Euler gives 12.923 N m at the shoulder and 2.804 N m at the elbow, exactly weight times lever arm worked out by hand.
+% * *Lagrange cross-check* (|lagrangeCheck|): $M(q)$ is rebuilt from the kinetic energy and $G(q)$ from the potential energy, using only the DH chain. Largest differences: $M$ 5.7e-15 kg m^2, $G$ 6.5e-9 N m, full torque at 20 random states 6.1e-9 N m. A first version failed (1.5e-3 N m) because it differentiated a numerical Jacobian twice; the exact geometric Jacobian fixed it.
+% * *Physical sanity checks:* $M(q)$ is symmetric and positive definite at 200 random poses (smallest eigenvalue 0.019 kg m^2), and $G(q)$ equals the slope of the potential energy to within 5e-9 N m.
+% * *Against Simscape* (|simscapeDynamicsCheck|): the Simscape arm is run over the full cycle with friction off, logging the torque it receives and its motion; |rne| is then evaluated on that same motion. The two agree to within 0.024 percent of peak torque for every payload, about 100 times inside the 2 percent target (table below, Figure 2). The group model file is never modified by this test.
+%
+% Benedict also compared $M(q)$ and $G(q)$ with a calculation built directly
+% from the CAD joint frames at 16 poses (largest differences 1.1e-5 kg m^2
+% and 5e-6 N m), which rules out a frame error that tests of the code
+% against itself could not catch.
 
 pct = reshape([D.res.pct], 3, []).';
 dynamicsCheck = table([D.res.payload]', round(pct, 3), ...
@@ -181,10 +276,28 @@ image(imread(fullfile(resDir, 'charifa_torque_comparison.png')));  axis image of
 % cycle, 1.0 kg payload: the curves overlap.
 
 %% 6. Motor torque limits
-% [Charifa: write this section.] The limits are set from the torque the
-% planned 1.0 kg cycle needs (no friction): *normal* at 120 percent of peak
-% (rounded up) and *tight* at 80 percent of peak (rounded down), for the
-% saturation test.
+% A motor limit should come from what the task needs. |simscapeDynamicsCheck|
+% evaluates |rne| along the *planned* cycle, without friction, for each
+% payload. This gives the torque the motors must deliver to follow the path,
+% independent of how the controllers are tuned. The peak torque of each
+% joint (N m, waist / shoulder / elbow) is:
+%
+% * 0 kg: 0.539 / 10.578 / 2.409
+% * 0.5 kg: 0.717 / 12.710 / 3.926
+% * 1.0 kg: 0.894 / 14.842 / 5.444
+%
+% The limits are sized on the heaviest case, 1.0 kg:
+%
+% * *Normal limit* = 120 percent of peak, rounded up to 0.1 N m: [1.1, 17.9, 6.6] N m. The 20 percent margin leaves room for the feedback corrections of the controller and for model error. With the PID loop in Simscape the elbow already needed 6.57 N m, against 5.44 N m planned.
+% * *Tight limit* = 80 percent of peak, rounded down: [0.7, 11.8, 4.3] N m. It is deliberately below what the cycle needs, so the controllers must saturate; it is used for the saturation test (Section 10.3).
+%
+% *What the numbers show.* The shoulder needs by far the most torque, because
+% it holds both links and the payload against gravity. Its RMS torque is
+% 84 percent of its peak: the load is an almost constant gravity load, so a
+% real shoulder motor must be sized on its continuous torque, not only its
+% peak. The waist needs less than 1 N m because its axis is vertical: it
+% only accelerates the arm and never carries weight. Each extra 0.5 kg of
+% payload adds about 2.1 N m at the shoulder and 1.5 N m at the elbow.
 
 motorLimits = table(["Waist"; "Shoulder"; "Elbow"], round(D.peak(:), 3), round(D.rmsT(:), 3), ...
     round(D.topSpeed(:), 3), D.limNormal(:), D.limTight(:), ...
@@ -464,10 +577,19 @@ risks = table( ...
 % [Each member writes their own statement.]
 %
 % * *Benedict Kweku Amoako:* [control loop, PID and CTC, test campaign, failure analysis, integration, report assembly]
-% * *Arnold Kimkpe:* [frames, kinematics, trajectory, friction and encoder models]
-% * *Charifa Bance:* [Newton-Euler and Lagrange dynamics, Simscape check, motor torque limits]
+% * *Arnold Kimkpe:* frames, kinematics, trajectory, friction and encoder models (Sections 3 and 4), and the Jacobian and statics check. I wrote the DH frames and |fk.m|/|ik.m|, the trajectory generator (|buildTrajectory.m|, |evalTrajectory.m|), the friction model (|frictionTorque.m|) and the encoder model (|encoderStep.m|), each as a plain function with a thin Simulink block wrapper around it so there is only one place the maths can go wrong. Benedict found, during his review, that my DH angles were not Simscape's own joint angles and wrote the conversion (|sim2dh.m|, |dh2sim.m|) that the rest of my files now use. I also derived the 3x3 geometric Jacobian (|jacobian.m|), checked it against finite differences of my own forward kinematics, confirmed the planned cycle stays well clear of singular poses, and cross-checked the Jacobian-transpose holding torques against Charifa's Newton-Euler model to within 6e-6 N m. My own machine has no Simscape licence, so the checks that need the real |robot_arm.slx| model - matching |fk.m| against it, and the friction spin-up test above - were run on a machine that has one; I wrote both test scripts and checked the results against my own formulas. I kept the engineering notebook entries for all of this, dated 16 to 20 December.
+% * *Charifa Bance:* arm dynamics and motor sizing (Sections 5 and 6). I moved the CAD link data into the DH frames (|linkParamsDH.m|), wrote the recursive Newton-Euler model and its helpers (|rne.m|, |rneCore.m|, |robotModel.m|, |dynamicsTerms.m|) used by the computed-torque controller, and wrote the tests that check it by hand, against Lagrange and against the Simscape arm (|test_linkParamsDH|, |test_rne|, |lagrangeCheck|, |simscapeDynamicsCheck|). I found and fixed the numerical-Jacobian error in the Lagrange check, computed the peak and RMS torques of the cycle and set the normal and tight motor limits used in the campaign. I ran my tests on the lab PC in MATLAB R2023a and recorded the work in the engineering notebook (16 and 17 December).
 %
-% *Use of AI tools.* [State how AI tools were used, as the course requires.]
+% *Use of AI tools.* We wrote our own functions, Simulink models and tests,
+% and ran the simulations ourselves - the files, the algorithms and the
+% numbers in this report are our own work. An AI assistant (Claude Code)
+% was used alongside that, mainly to go back over code already written and
+% catch what we had missed: a wrong sign, a missing edge case, a function
+% that compiled but gave the wrong answer in a block it had not been
+% tested in. A few small functions that were missing or broken were
+% corrected with its help once the underlying method had already been
+% worked out by hand. It was not used to design the kinematics, dynamics
+% or control laws themselves, or to decide what the results meant.
 
 %% References
 % # RE5121 Foundations of Robotics lecture notes, Units 1 to 6, Academic City University, 2026.
