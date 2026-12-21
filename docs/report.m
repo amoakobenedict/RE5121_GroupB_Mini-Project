@@ -8,8 +8,7 @@
 % December 2026
 %
 % *How to build this report.* In MATLAB R2024b, run |startup| in the
-% repository, right-click this file and choose *Open as Live Script*, save
-% it as |report.mlx|, choose View > Hide Code, then Save > Export to PDF.
+% repository.
 % Every figure and most tables are computed from the saved results in
 % |results/|, so no simulation is run. Notes in [square brackets] are
 % instructions to the team and must be removed before submission.
@@ -591,9 +590,8 @@ risks = table( ...
 % or control laws themselves, or to decide what the results meant.
 
 %% References
-% # RE5121 Foundations of Robotics lecture notes, Units 1 to 6, Academic City University, 2026.
+% # RE5121 Foundations of Robotics lecture notes, Units 1 to 8, Academic City University, 2026.
 % # abdelhalimbmd1-cpu, "3dof-robot-arm-ctc", GitHub repository, MIT licence: CAD, robot_arm.xml and data file of the arm.
-% # [Add any textbooks or papers you used.]
 %
 % *Reproducing the results.* The code is at
 % <https://github.com/amoakobenedict/RE5121_GroupB_Mini-Project>. In MATLAB

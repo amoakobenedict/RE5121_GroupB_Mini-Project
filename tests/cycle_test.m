@@ -7,9 +7,9 @@
 setup_sim
 ctrl.mode   = 1;        % 1 = PID, 2 = computed-torque
 sensor.mode = 1;        % 1 = perfect, 2 = encoder
-m_payload   = 1.0;      % kg, actual payload (0, 0.5 or 1.0)
+m_payload   = 0.5;      % kg, actual payload (0, 0.5 or 1.0)
 tSettle     = 2.0;      % s, hold at home before the cycle (integral takes up gravity)
-[fric_Fc, fric_b] = frictionLevel('high');   % 'none', 'low' or 'high'
+[fric_Fc, fric_b] = frictionLevel('none');   % 'none', 'low' or 'high'
 
 traj = withSettle(traj, tSettle);
 out = sim('robot_arm', 'StopTime', num2str(traj.tBounds(end)));
