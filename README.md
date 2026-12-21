@@ -25,7 +25,16 @@ Tip error over one 11 s cycle (RMS, mm), perfect sensors, normal torque limits:
 - With a realistic 4096-count encoder, the ranking stays the same, and in the matched case CTC is 2 times better instead of 50.
 - With motor limits below the torque needed to hold the arm still, both controllers fail. With 0.5 kg, PID recovers after each station while CTC does not: CTC's coupled torque command drives the elbow into its limit as soon as the shoulder falls behind.
 
-Full tables: `results/campaign_*.csv`. Development record: `docs/notebook.md`.
+Full tables: `results/campaign_*.csv`.
+
+## Report and documentation
+
+| File | Contents |
+| --- | --- |
+| `docs/report.pdf` | The final report |
+| `docs/report.mlx`, `docs/report.m` | The report as a live script, and its plain-text source; every figure and most tables are computed from `results/` |
+| `docs/notebook.md` | Engineering notebook: every decision, test and fix, by date and author |
+| `docs/project_overview.md` | One-page summary of the project |
 
 ## Requirements
 
@@ -58,7 +67,7 @@ runAll            % all tests, then the three campaigns (about 20 min)
 runAll('tests')   % the tests only (a few minutes)
 ```
 
-`runAll` prints PASS, FAIL or done for each step and saves the full output to `results/runAll_log.txt`. The campaigns rewrite the tables and figures in `results/`.
+`runAll` prints PASS, FAIL or done for each step and saves the full output to `results/runAll_log.txt`. The campaigns rewrite the tables and figures in `results/`. In the last full run (20 December 2026, MATLAB R2024b) every test passed; `test_jacobian` and `test_friction_simscape` were added afterwards and pass on their own.
 
 | Step | What it checks | Owner |
 | --- | --- | --- |
@@ -67,6 +76,8 @@ runAll('tests')   % the tests only (a few minutes)
 | `test_trajectory`, `test_trajectory_block` | Quintic trajectory hits every waypoint with zero speed; Simulink block matches | Arnold |
 | `test_friction`, `test_friction_block` | Friction model and its Simulink block | Arnold |
 | `test_encoder`, `test_encoder_block` | Encoder quantisation, speed estimate, on/off switch | Arnold |
+| `test_jacobian` | Jacobian against finite differences (within 1e-10); distance from singular poses; holding torques from J'F against Newton–Euler (within 6e-6 N·m) | Arnold |
+| `test_friction_simscape` | Friction torque in the Simscape model with the waist at constant speed (0.00% error, target 5%) | Arnold |
 | `test_linkParamsDH` | Link mass data moved into DH frames | Charifa |
 | `test_rne`, `lagrangeCheck` | Newton–Euler against a hand calculation and against Lagrange | Charifa |
 | `simscapeDynamicsCheck` | Newton–Euler torques against Simscape (within 0.024% of peak); prints the torque limits | Charifa |
@@ -78,12 +89,12 @@ runAll('tests')   % the tests only (a few minutes)
 | --- | --- |
 | `model/` | Simscape model `robot_arm.slx` (and the R2023a copy), CAD (STEP), solver settings |
 | `params/` | `params.m`: every number the project uses (geometry, masses, stations, gains, limits, friction levels) |
-| `kinematics/` | Forward and inverse kinematics, angle conversions, trajectory, friction and encoder models |
+| `kinematics/` | Forward and inverse kinematics, Jacobian, angle conversions, trajectory, friction and encoder models |
 | `dynamics/` | Newton–Euler dynamics (`rne.m`), mass matrix, Coriolis and gravity terms |
 | `control/` | `pid_ctrl.m` (PID with anti-windup) and `ctc_torque.m` (computed-torque control) |
 | `tests/` | Every test above, plus `cycle_test.m` and `step_test.m` used for tuning |
 | `results/` | Campaign tables (`.csv`, `.mat`) and figures (`.png`) |
-| `docs/` | `notebook.md`: the engineering notebook, with every decision, test and fix by date |
+| `docs/` | The report (PDF, live script and source), the engineering notebook and the project overview |
 | top level | `startup.m`, `setup_sim.m`, `runCampaign.m`, `runAll.m` |
 
 ## How the simulation is built
