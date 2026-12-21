@@ -51,7 +51,6 @@ geom.dhOffset = deg2rad([0; -41.1104; -48.8895]);
 % I   : inertia about the centre of mass, axes parallel to the CAD frame (kg*m^2)
 % Simscape stores products of inertia as [Iyz Izx Ixy]; the tensor is
 %   [Ixx Ixy Izx; Ixy Iyy Iyz; Izx Iyz Izz].
-% Charifa: these are in CAD frames. Move them into the DH frames for the dynamics.
 partIndex = struct('waist', 1, 'shoulder', 2, 'elbow', 4);   % smiData.Solid index of each moving link
 names     = {'waist', 'shoulder', 'elbow'};
 partNames = {'base_joint', 'Link1', 'Link2'};
@@ -95,14 +94,13 @@ q_limits_readme_deg = [-180 180;    % waist
                         -90  90;    % shoulder
                        -120 120];   % elbow
 
-%% 7. Values other members fill in (leave empty until agreed)
-% Arnold - friction (section 'Friction levels' in the task doc)
+%% 7. Important Values
 friction.level = 'none';       % 'none' | 'low' | 'high'
 friction.Fc    = [];           % Coulomb torque per joint, N*m (3x1 per level)
 friction.b     = [];           % viscous coefficient per joint, N*m*s/rad
 friction.vs    = 0.01;         % smoothing speed for tanh, rad/s
 
-% Friction levels for the test campaign (agreed 18 Dec 2026; Benedict, for Arnold).
+% Friction levels for the test campaign
 % Coulomb Fc = share x each joint's peak torque on the 1.0 kg cycle
 % (Charifa's results/charifa_dynamics_check.mat). Viscous b is set so that
 % b x top speed = Fc. frictionLevel.m reads these shares.

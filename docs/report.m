@@ -1,7 +1,7 @@
 %% PID versus Computed-Torque Control of a 3-DOF Arm under Payload and Friction Mismatch
 % *RE5121 Foundations of Robotics: Mini-Project Report, Group B*
 %
-% Benedict Kweku Amoako, Arnold Kimkpe, Charifa Bance
+% Benedict Amoako, Arnold Kimkpe, Charifa Bance
 %
 % Lecturer: Dr. Amin A. M. Fadlalla, Academic City University
 %
@@ -574,9 +574,8 @@ risks = table( ...
     'VariableNames', {'Risk', 'Consequence', 'Mitigation'})
 
 %% 13. Individual contributions
-% [Each member writes their own statement.]
 %
-% * *Benedict Kweku Amoako:* [control loop, PID and CTC, test campaign, failure analysis, integration, report assembly]
+% * *Benedict Amoako:* [control loop, PID and CTC, test campaign, failure analysis, integration, report assembly]
 % * *Arnold Kimkpe:* frames, kinematics, trajectory, friction and encoder models (Sections 3 and 4), and the Jacobian and statics check. I wrote the DH frames and |fk.m|/|ik.m|, the trajectory generator (|buildTrajectory.m|, |evalTrajectory.m|), the friction model (|frictionTorque.m|) and the encoder model (|encoderStep.m|), each as a plain function with a thin Simulink block wrapper around it so there is only one place the maths can go wrong. Benedict found, during his review, that my DH angles were not Simscape's own joint angles and wrote the conversion (|sim2dh.m|, |dh2sim.m|) that the rest of my files now use. I also derived the 3x3 geometric Jacobian (|jacobian.m|), checked it against finite differences of my own forward kinematics, confirmed the planned cycle stays well clear of singular poses, and cross-checked the Jacobian-transpose holding torques against Charifa's Newton-Euler model to within 6e-6 N m. My own machine has no Simscape licence, so the checks that need the real |robot_arm.slx| model - matching |fk.m| against it, and the friction spin-up test above - were run on a machine that has one; I wrote both test scripts and checked the results against my own formulas. I kept the engineering notebook entries for all of this, dated 16 to 20 December.
 % * *Charifa Bance:* arm dynamics and motor sizing (Sections 5 and 6). I moved the CAD link data into the DH frames (|linkParamsDH.m|), wrote the recursive Newton-Euler model and its helpers (|rne.m|, |rneCore.m|, |robotModel.m|, |dynamicsTerms.m|) used by the computed-torque controller, and wrote the tests that check it by hand, against Lagrange and against the Simscape arm (|test_linkParamsDH|, |test_rne|, |lagrangeCheck|, |simscapeDynamicsCheck|). I found and fixed the numerical-Jacobian error in the Lagrange check, computed the peak and RMS torques of the cycle and set the normal and tight motor limits used in the campaign. I ran my tests on the lab PC in MATLAB R2023a and recorded the work in the engineering notebook (16 and 17 December).
 %
