@@ -94,7 +94,8 @@ stations = table(["Home"; "Station A"; "Station B"], ...
     [station.home(2); station.A(2); station.B(2)], ...
     [station.home(3); station.A(3); station.B(3)], ...
     round(rad2deg([traj.qWay(:,1)'; traj.qWay(:,3)'; traj.qWay(:,7)']), 2), ...
-    'VariableNames', {'Point', 'x_m', 'y_m', 'z_m', 'JointAngles_deg'})
+    'VariableNames', {'Point', 'x_m', 'y_m', 'z_m', 'JointAngles_deg'});
+tableFig(stations, 40);
 
 %%
 % Each move is a quintic polynomial per joint (zero speed and acceleration at
@@ -160,7 +161,8 @@ stations = table(["Home"; "Station A"; "Station B"], ...
 
 dhTable = table((1:3)', [geom.a1; geom.L1; geom.L2], [90; 0; 0], [geom.d1; 0; 0], ...
     ["q1 (waist)"; "q2 (shoulder)"; "q3 (elbow)"], ...
-    'VariableNames', {'Link', 'a_m', 'alpha_deg', 'd_m', 'theta'})
+    'VariableNames', {'Link', 'a_m', 'alpha_deg', 'd_m', 'theta'});
+tableFig(dhTable, 40);
 
 %% 4. Joint friction and encoder models
 % Both of these sit between the controller and the arm: friction acts on
@@ -190,7 +192,8 @@ dhTable = table((1:3)', [geom.a1; geom.L1; geom.L2], [90; 0; 0], [geom.d1; 0; 0]
 [FcHigh, bHigh] = frictionLevel('high', friction);
 frictionLevels = table(["Waist"; "Shoulder"; "Elbow"], round(FcLow, 3), round(bLow, 3), ...
     round(FcHigh, 3), round(bHigh, 3), ...
-    'VariableNames', {'Joint', 'Fc_low_Nm', 'b_low_Nms', 'Fc_high_Nm', 'b_high_Nms'})
+    'VariableNames', {'Joint', 'Fc_low_Nm', 'b_low_Nms', 'Fc_high_Nm', 'b_high_Nms'});
+tableFig(frictionLevels, 40);
 
 %%
 % The encoder rounds each angle to 4096 counts per turn (0.088 degrees),
@@ -260,7 +263,8 @@ frictionLevels = table(["Waist"; "Shoulder"; "Elbow"], round(FcLow, 3), round(bL
 pct = reshape([D.res.pct], 3, []).';
 dynamicsCheck = table([D.res.payload]', round(pct, 3), ...
     round(reshape([D.res.peakPlan], 3, []).', 2), ...
-    'VariableNames', {'Payload_kg', 'RMSdiff_pctOfPeak', 'PeakTorque_Nm'})
+    'VariableNames', {'Payload_kg', 'RMSdiff_pctOfPeak', 'PeakTorque_Nm'});
+tableFig(dynamicsCheck, 40);
 
 figure('Position', [100 100 900 600]);
 image(imread(fullfile(resDir, 'charifa_torque_comparison.png')));  axis image off
@@ -295,7 +299,8 @@ image(imread(fullfile(resDir, 'charifa_torque_comparison.png')));  axis image of
 
 motorLimits = table(["Waist"; "Shoulder"; "Elbow"], round(D.peak(:), 3), round(D.rmsT(:), 3), ...
     round(D.topSpeed(:), 3), D.limNormal(:), D.limTight(:), ...
-    'VariableNames', {'Joint', 'Peak_Nm', 'RMS_Nm', 'TopSpeed_rads', 'Normal_Nm', 'Tight_Nm'})
+    'VariableNames', {'Joint', 'Peak_Nm', 'RMS_Nm', 'TopSpeed_rads', 'Normal_Nm', 'Tight_Nm'});
+tableFig(motorLimits, 40);
 
 %% 7. Controller design
 % *Independent-joint PID.* Each joint is treated as a single inertia,
@@ -326,9 +331,11 @@ motorLimits = table(["Waist"; "Shoulder"; "Elbow"], round(D.peak(:), 3), round(D
 % the torque does. $\omega_n = 30$ rad/s was chosen for both controllers.
 
 wnSweep = table([20; 25; 30], [2.34; 1.31; 0.81], [4.79; 2.59; 1.56], [0.65; 0.30; 0.15], ...
-    'VariableNames', {'wn_rads', 'TipRMS_mm', 'TipMax_mm', 'TipAtA_mm'})
+    'VariableNames', {'wn_rads', 'TipRMS_mm', 'TipMax_mm', 'TipAtA_mm'});
+tableFig(wnSweep, 40);
 pidGains = table(["Waist"; "Shoulder"; "Elbow"], ctrl.J, round(ctrl.Kp, 1), round(ctrl.Kd, 1), round(ctrl.Ki, 0), ...
-    'VariableNames', {'Joint', 'J_kgm2', 'Kp_Nm_per_rad', 'Kd_Nms_per_rad', 'Ki_Nm_per_rads'})
+    'VariableNames', {'Joint', 'J_kgm2', 'Kp_Nm_per_rad', 'Kd_Nms_per_rad', 'Ki_Nm_per_rads'});
+tableFig(pidGains, 40);
 
 %%
 % *Step tests* ($\omega_n$ = 20 rad/s, 10 degree step on one joint): overshoot
@@ -367,7 +374,8 @@ mismatch = table(["Link masses, inertias, lengths"; "Payload at the gripper"; "J
     ["CAD data (Newton-Euler)"; "0.5 kg"; "none"], ...
     ["same CAD data in Simscape"; "0, 0.5 or 1.0 kg"; "none, low or high"], ...
     ["exact (within 0.024 percent)"; "mismatch at 0 and 1.0 kg"; "mismatch when on"], ...
-    'VariableNames', {'PartOfModel', 'CTC_assumes', 'Arm_has', 'Match'})
+    'VariableNames', {'PartOfModel', 'CTC_assumes', 'Arm_has', 'Match'});
+tableFig(mismatch, 30);
 
 %%
 % "Model correct" therefore means 0.5 kg with no friction: the one condition
@@ -381,7 +389,8 @@ mismatch = table(["Link masses, inertias, lengths"; "Payload at the gripper"; "J
 % Table: tip error with perfect sensors and the normal limit (mm). "Station"
 % is the mean of the errors at A and B at the end of the pauses.
 
-resultsPerfect = campaignTable(P.T)
+resultsPerfect = campaignTable(P.T);
+tableFig(resultsPerfect);
 
 barsByFriction(P.T, {'TipRMS_mm'}, 'Tip RMS error (mm)', ...
     'Perfect sensors, normal limit: RMS tip error over the cycle', colPID, colCTC);
@@ -414,7 +423,8 @@ plotTimeCases(P, colPID, colCTC, {0.5, "none", 'Model correct: 0.5 kg, no fricti
 % near 0.4 mm at the stations, the encoder's resolution, so in the nominal
 % case CTC is 2 times better instead of 50:
 
-resultsEncoder = campaignTable(E.T)
+resultsEncoder = campaignTable(E.T);
+tableFig(resultsEncoder);
 
 %%
 % The encoder also adds a torque ripple of about 3 N m while the joints move
@@ -443,7 +453,8 @@ for k = 1:2
     measTip(k) = mean([pickT(P.T, "CTC", pay(k), "none", 'TipA_mm'), pickT(P.T, "CTC", pay(k), "none", 'TipB_mm')]);
 end
 payloadMismatch = table(pay, round(dG, 2), round(eDeg, 3), round(predTip, 2), round(measTip, 2), ...
-    'VariableNames', {'Payload_kg', 'DeltaG_Nm', 'PredictedJointError_deg', 'PredictedTip_mm', 'MeasuredTip_mm'})
+    'VariableNames', {'Payload_kg', 'DeltaG_Nm', 'PredictedJointError_deg', 'PredictedTip_mm', 'MeasuredTip_mm'});
+tableFig(payloadMismatch, 40);
 
 %%
 % The prediction matches the simulation to within 0.02 mm, so the payload
@@ -469,7 +480,8 @@ for k = 1:2
     measF(k) = mean([pickT(P.T, "CTC", 0.5, lev(k), 'TipA_mm'), pickT(P.T, "CTC", 0.5, lev(k), 'TipB_mm')]);
 end
 frictionBand = table(lev, round([bandLo bandHi], 2), round(measF, 2), ...
-    'VariableNames', {'Friction', 'PredictedBandEdge_mm', 'MeasuredCTC_mm'})
+    'VariableNames', {'Friction', 'PredictedBandEdge_mm', 'MeasuredCTC_mm'});
+tableFig(frictionBand, 40);
 
 %%
 % Both measurements lie inside the band, below its edge: the tanh in the
@@ -494,7 +506,8 @@ for i = 1:3
     end
 end
 holdingTorque = table(poses, round(hold_, 1), tauMax.tight(jointOf(:)), ...
-    'VariableNames', {'Pose', 'Holding_Nm_0_05_10kg', 'TightLimit_Nm'})
+    'VariableNames', {'Pose', 'Holding torque N m (0 / 0.5 / 1.0 kg)', 'TightLimit_Nm'});
+tableFig(holdingTorque, 40);
 
 plotTimeCases(Tt, colPID, colCTC, {0.5, "none", 'Tight limit: 0.5 kg, no friction'; ...
                                    1.0, "high", 'Tight limit: 1.0 kg, high friction'});
@@ -564,7 +577,8 @@ risks = table( ...
      "Model exported to R2023a after each change"; ...
      "Daily check-ins; Benedict covered friction levels"; ...
      "Analysed with holding torques; reported as a failure case"], ...
-    'VariableNames', {'Risk', 'Consequence', 'Mitigation'})
+    'VariableNames', {'Risk', 'Consequence', 'Mitigation'});
+tableFig(risks, 30);
 
 %% 13. Individual contributions
 %
@@ -686,4 +700,70 @@ for k = 1:3
     pMinus = fk(sim2dh(q - dq, geom), geom);
     J(:,k) = (pPlus.p(:) - pMinus.p(:)) / (2*h);
 end
+end
+
+function tableFig(T, maxChars)
+% Draws table T as a figure, so the PDF export never cuts off columns.
+% Long text is wrapped at maxChars characters per line.
+if nargin < 2, maxChars = 40; end
+names = strrep(T.Properties.VariableNames, '_', ' ');
+nR = height(T);  nC = numel(names);
+cells = cell(nR + 1, nC);
+for c = 1:nC
+    cells{1, c} = wrapText(names{c}, maxChars);
+    col = T.(c);
+    for r = 1:nR
+        cells{r + 1, c} = wrapText(cellText(col(r, :)), maxChars);
+    end
+end
+charW = 7.4;  pad = 14;  lineH = 19;
+colW = zeros(1, nC);
+for c = 1:nC
+    colW(c) = max(cellfun(@(x) max(strlength(string(x))), cells(:, c))) * charW + 2 * pad;
+end
+rowH = max(cellfun(@numel, cells), [], 2) * lineH + 12;
+W = sum(colW);  H = sum(rowH) + 2;
+fig = figure('Color', 'w', 'Position', [100 100 W H]);
+ax = axes(fig, 'Units', 'pixels', 'Position', [1 1 W H], 'XLim', [0 W], 'YLim', [0 H], ...
+          'YDir', 'reverse', 'Visible', 'off');
+hold(ax, 'on');
+x0 = [0 cumsum(colW)];  y0 = [0; cumsum(rowH)];
+patch(ax, [0 W W 0], [0 0 rowH(1) rowH(1)], [0.93 0.92 0.89], 'EdgeColor', 'none');
+for r = 1:nR + 1
+    for c = 1:nC
+        wt = 'normal';  if r == 1, wt = 'bold'; end
+        text(ax, x0(c) + pad, (y0(r) + y0(r + 1)) / 2, cells{r, c}, 'FontSize', 10, ...
+             'FontWeight', wt, 'Interpreter', 'none', 'VerticalAlignment', 'middle');
+    end
+    lc = [0.78 0.77 0.74];  lw = 0.5;
+    if r == 1, lc = [0.08 0.13 0.24];  lw = 1.5; end
+    plot(ax, [0 W], [y0(r + 1) y0(r + 1)], '-', 'Color', lc, 'LineWidth', lw);
+end
+end
+
+function s = cellText(v)
+% one table cell as text; numeric rows become "a / b / c"
+if iscell(v), v = v{1}; end
+if isnumeric(v) || islogical(v)
+    s = strjoin(arrayfun(@(x) num2str(x), v, 'UniformOutput', false), ' / ');
+else
+    s = char(strjoin(string(v), ' '));
+end
+end
+
+function lines = wrapText(s, n)
+% splits text into lines of at most n characters, at spaces
+words = strsplit(char(s), ' ');
+lines = {};  cur = '';
+for k = 1:numel(words)
+    if isempty(cur)
+        cur = words{k};
+    elseif numel(cur) + 1 + numel(words{k}) <= n
+        cur = [cur ' ' words{k}]; %#ok<AGROW>
+    else
+        lines{end + 1} = cur; %#ok<AGROW>
+        cur = words{k};
+    end
+end
+lines{end + 1} = cur;
 end
